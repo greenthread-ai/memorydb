@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench-real clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -113,6 +113,25 @@ BENCH_REAL_BACKENDS ?= cpu,metal
 bench-real: build/release/libmemory.a
 	@scripts/embed-server.sh status >/dev/null || { echo "bench-real: embedding provider not running; start it with scripts/embed-server.sh start" >&2; exit 1; }
 	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/real -backends $(BENCH_REAL_BACKENDS)
+
+# Deterministic benchmark matrix on this machine (long: ~45-60 min incl. two
+# 10-minute sustained runs). Results: bench/results/<run-id>/. Pass extra
+# flags via BENCH_ARGS (e.g. BENCH_ARGS='-notes "plugged in, 21C"').
+BENCH_ARGS ?=
+BENCH_LDFLAGS = $(GO_LDFLAGS) -X 'main.buildFlags=$(CC) $(CSTD) $(OPT_release)'
+bench: build/release/libmemory.a
+	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix $(BENCH_ARGS)
+
+# Few-minute sanity run of the same harness (not for decisions).
+bench-quick: build/release/libmemory.a
+	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -sizes 4096,16384 -dims 384 -runs 1 -queries 40 \
+	  -sustain 10s -service-datasets n16384-d384-ns1 -sustain-dataset n16384-d384-ns1 -out build/bench-quick $(BENCH_ARGS)
+
+# Contention case: requires a separately started local LLM on 127.0.0.1:8091
+# (e.g. `lfm start` in ~/Projects/liquidlfm3). Reuses cached datasets.
+bench-contention: build/release/libmemory.a
+	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -sizes 65536,262144 -dims 384,768 -layouts 1 -backends cpu,metal \
+	  -batches 1 -service=false -append=false -sustain 0 -parity-queries 0 -contention $(BENCH_ARGS)
 
 # Regenerates proto/memory/v1/*.pb.go (committed). Needs network once for tools.
 proto: tools
