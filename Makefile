@@ -1,0 +1,80 @@
+# MemoryDB build. Public targets: doctor build test sanitize clean
+# (later phases add: test-metal proto bench bench-real verify report)
+
+CC      ?= cc
+AR      ?= ar
+UNAME_S := $(shell uname -s)
+
+WARN    := -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wvla -Wformat=2 -Werror
+INCS    := -Iinclude -Ithird_party/sqlite -Isrc/core
+CSTD    := -std=c17
+
+# Pinned SQLite compile options (see third_party/sqlite/VERSION).
+SQLITE_DEFS := -DSQLITE_DQS=0 -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_FOREIGN_KEYS=1 \
+  -DSQLITE_DEFAULT_SYNCHRONOUS=2 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 \
+  -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_DEFAULT_MEMSTATUS=0 \
+  -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_ENABLE_FTS5
+
+CORE_SRCS := src/core/util.c src/core/schema.c src/core/snapshot.c src/core/topk.c \
+             src/core/engine.c src/backends/cpu/cpu_ref.c
+TEST_SRCS := tests/c/test_core.c
+
+# Variants: release (no test hooks), test (hooks), sanitize (hooks + ASan/UBSan).
+OPT_release  := -O2 -g -DNDEBUG
+OPT_test     := -O2 -g -DMEM_ENABLE_TEST_HOOKS
+OPT_sanitize := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+                -fno-sanitize-recover=undefined -DMEM_ENABLE_TEST_HOOKS
+LDS_sanitize := -fsanitize=address,undefined
+
+LIBS := -lpthread -lm
+
+define VARIANT
+build/$(1)/obj/%.o: %.c include/memory.h src/core/internal.h src/backends/backend.h
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(CSTD) $$(WARN) $$(INCS) $$(OPT_$(1)) -c $$< -o $$@
+
+build/$(1)/obj/third_party/sqlite/sqlite3.o: third_party/sqlite/sqlite3.c
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(OPT_$(1)) $$(SQLITE_DEFS) -w -c $$< -o $$@
+
+build/$(1)/libmemory.a: $$(patsubst %.c,build/$(1)/obj/%.o,$$(CORE_SRCS)) build/$(1)/obj/third_party/sqlite/sqlite3.o
+	@rm -f $$@
+	$$(AR) rcs $$@ $$^
+
+build/$(1)/test_core: build/$(1)/obj/tests/c/test_core.o build/$(1)/libmemory.a
+	$$(CC) $$(OPT_$(1)) $$(LDS_$(1)) $$^ $$(LIBS) -o $$@
+endef
+
+$(eval $(call VARIANT,release))
+$(eval $(call VARIANT,test))
+$(eval $(call VARIANT,sanitize))
+
+.PHONY: all build test sanitize doctor clean
+
+all: build
+
+build: build/release/libmemory.a
+
+test: build/test/test_core
+	./build/test/test_core
+
+sanitize: build/sanitize/test_core
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
+	  ./build/sanitize/test_core
+
+doctor:
+	@echo "== toolchain"
+	@$(CC) --version | head -1
+	@command -v go >/dev/null && go version || echo "go: MISSING"
+	@echo "== platform: $(UNAME_S) $$(uname -m)"
+	@if [ "$(UNAME_S)" = "Darwin" ]; then \
+	  sysctl -n machdep.cpu.brand_string; \
+	  echo "memory: $$(( $$(sysctl -n hw.memsize) / 1073741824 )) GiB"; \
+	  sw_vers -productVersion; \
+	  xcrun -f metal >/dev/null 2>&1 && echo "metal compiler: present" || echo "metal compiler: absent (runtime shader compilation will be used)"; \
+	  system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset Model|Total Number of Cores|Metal' | sed 's/^ */  /'; \
+	fi
+	@echo "== sqlite: $$(head -1 third_party/sqlite/VERSION)"
+
+clean:
+	rm -rf build

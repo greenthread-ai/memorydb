@@ -1,0 +1,53 @@
+/* Exact-search backend interface. Backends are synchronous: score() returns
+ * only after all device work referencing the snapshot or query completes.
+ * The core owns the matrix and score buffers and keeps them alive until
+ * release_snapshot() returns. Backends never retain caller query pointers. */
+#ifndef MEM_BACKEND_H
+#define MEM_BACKEND_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "memory.h"
+
+typedef struct mem_backend_caps {
+    const char *name;       /* effective backend name, e.g. "cpu-ref" */
+    bool gpu;
+    uint32_t max_dim;
+} mem_backend_caps;
+
+typedef struct mem_backend_timing {
+    uint64_t dispatch_ns;
+    uint64_t sync_ns;
+} mem_backend_timing;
+
+/* Immutable snapshot view handed to a backend. Both buffers are page
+ * aligned and their allocation sizes are multiples of the page size so
+ * that GPU backends may wrap them without copying. */
+typedef struct mem_snapshot_view {
+    const float *matrix;    /* rows x dim, row-major, normalized */
+    size_t matrix_alloc_bytes;
+    float *scores;          /* rows floats, written by score() */
+    size_t scores_alloc_bytes;
+    uint64_t rows;
+    uint32_t dim;
+} mem_snapshot_view;
+
+typedef struct mem_backend mem_backend;
+
+typedef struct mem_backend_ops {
+    mem_status (*create)(void **state, char *msg, size_t msg_len);
+    void (*destroy)(void *state);
+    void (*capabilities)(void *state, mem_backend_caps *out);
+    mem_status (*load_snapshot)(void *state, const mem_snapshot_view *view, void **snap,
+                                char *msg, size_t msg_len);
+    /* Writes scores[lo, hi) = dot(matrix[i], query) for i in [lo, hi). */
+    mem_status (*score)(void *state, void *snap, const float *query, uint64_t lo, uint64_t hi,
+                        mem_backend_timing *timing, char *msg, size_t msg_len);
+    void (*release_snapshot)(void *state, void *snap);
+} mem_backend_ops;
+
+extern const mem_backend_ops mem_backend_cpu_ref_ops;
+
+#endif

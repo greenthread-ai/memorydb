@@ -1,0 +1,85 @@
+/* Scalar reference backend: sequential FP32 dot products, no SIMD intent. */
+#include <stdlib.h>
+
+#include "../backend.h"
+
+typedef struct cpu_ref_snapshot {
+    const float *matrix;
+    float *scores;
+    uint64_t rows;
+    uint32_t dim;
+} cpu_ref_snapshot;
+
+static mem_status cpu_ref_create(void **state, char *msg, size_t msg_len) {
+    (void)msg;
+    (void)msg_len;
+    *state = NULL;
+    return MEM_OK;
+}
+
+static void cpu_ref_destroy(void *state) { (void)state; }
+
+static void cpu_ref_capabilities(void *state, mem_backend_caps *out) {
+    (void)state;
+    *out = (mem_backend_caps){.name = "cpu-ref", .gpu = false, .max_dim = MEM_MAX_DIM};
+}
+
+static mem_status cpu_ref_load(void *state, const mem_snapshot_view *view, void **snap,
+                               char *msg, size_t msg_len) {
+    (void)state;
+    (void)msg;
+    (void)msg_len;
+    cpu_ref_snapshot *s = malloc(sizeof *s);
+    if (s == NULL) {
+        return MEM_ERR_RESOURCE;
+    }
+    *s = (cpu_ref_snapshot){
+        .matrix = view->matrix, .scores = view->scores, .rows = view->rows, .dim = view->dim};
+    *snap = s;
+    return MEM_OK;
+}
+
+#if defined(__clang__)
+#define MEM_NO_VECTORIZE _Pragma("clang loop vectorize(disable) interleave(disable)")
+#else
+#define MEM_NO_VECTORIZE
+#endif
+
+static mem_status cpu_ref_score(void *state, void *snap, const float *query, uint64_t lo,
+                                uint64_t hi, mem_backend_timing *timing, char *msg,
+                                size_t msg_len) {
+    (void)state;
+    (void)msg;
+    (void)msg_len;
+    const cpu_ref_snapshot *s = snap;
+    if (lo > hi || hi > s->rows) {
+        return MEM_ERR_INTERNAL;
+    }
+    const size_t dim = s->dim;
+    for (uint64_t i = lo; i < hi; i++) {
+        const float *row = s->matrix + (size_t)i * dim;
+        float acc = 0.0f;
+        MEM_NO_VECTORIZE
+        for (size_t j = 0; j < dim; j++) {
+            acc += row[j] * query[j];
+        }
+        s->scores[i] = acc;
+    }
+    timing->dispatch_ns = 0;
+    timing->sync_ns = 0;
+    return MEM_OK;
+}
+
+static void cpu_ref_release(void *state, void *snap) {
+    (void)state;
+    free(snap);
+}
+
+const mem_backend_ops mem_backend_cpu_ref_ops = {
+    .create = cpu_ref_create,
+    .destroy = cpu_ref_destroy,
+    .capabilities = cpu_ref_capabilities,
+    .load_snapshot = cpu_ref_load,
+    .score = cpu_ref_score,
+    .release_snapshot = cpu_ref_release,
+};

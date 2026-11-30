@@ -1,0 +1,885 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "internal.h"
+
+#ifdef MEM_ENABLE_TEST_HOOKS
+#define HOOK(db, flag) (((db)->debug_flags & (flag)) != 0)
+#else
+#define HOOK(db, flag) false
+#endif
+
+/* ------------------------------------------------------------------ open */
+
+static mem_status select_backend(mem_db *db, mem_backend_kind kind, mem_error *err) {
+    const char *reason;
+    switch (kind) {
+    case MEM_BACKEND_CPU_REF:
+        db->backend_ops = &mem_backend_cpu_ref_ops;
+        reason = "explicitly selected (cpu-ref)";
+        break;
+    case MEM_BACKEND_CPU:
+        db->backend_ops = &mem_backend_cpu_ref_ops;
+        reason = "cpu: optimized CPU backend not built yet; using scalar reference";
+        break;
+    case MEM_BACKEND_METAL:
+        return mem_fail(err, MEM_ERR_UNAVAILABLE,
+                        "metal backend requested but not available in this build");
+    case MEM_BACKEND_AUTO:
+        db->backend_ops = &mem_backend_cpu_ref_ops;
+        reason = "auto: metal not available in this build; using cpu-ref";
+        break;
+    default:
+        return mem_fail(err, MEM_ERR_INVALID, "unknown backend kind %d", (int)kind);
+    }
+    char msg[200] = {0};
+    mem_status st = db->backend_ops->create(&db->backend_state, msg, sizeof msg);
+    if (st != MEM_OK) {
+        db->backend_ops = NULL;
+        return mem_fail(err, st, "backend init failed: %s", msg);
+    }
+    db->backend_ops->capabilities(db->backend_state, &db->caps);
+    snprintf(db->backend_reason, sizeof db->backend_reason, "%s", reason);
+    return MEM_OK;
+}
+
+static const char k_hydrate_sql[] =
+    "SELECT e.pk, e.event_id, e.namespace, e.conversation_id, e.role, e.ordinal, "
+    "e.created_at_ms, c.byte_start, c.byte_end, "
+    "substr(e.text, c.byte_start + 1, c.byte_end - c.byte_start) "
+    "FROM chunks c JOIN events e ON e.pk = c.event_pk WHERE c.id = ?";
+
+mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) {
+    if (out == NULL) {
+        return mem_fail(err, MEM_ERR_INVALID, "out is NULL");
+    }
+    *out = NULL;
+    if (opts == NULL || opts->struct_size < sizeof(mem_open_options)) {
+        return mem_fail(err, MEM_ERR_INVALID, "options missing or struct_size too small");
+    }
+    if (opts->path == NULL || opts->path[0] == '\0') {
+        return mem_fail(err, MEM_ERR_INVALID, "path is required");
+    }
+    mem_db *db = calloc(1, sizeof *db);
+    if (db == NULL) {
+        return mem_fail(err, MEM_ERR_RESOURCE, "out of memory");
+    }
+    if (pthread_mutex_init(&db->mu, NULL) != 0) {
+        free(db);
+        return mem_fail(err, MEM_ERR_INTERNAL, "mutex init failed");
+    }
+    db->alloc.budget = opts->max_native_bytes ? opts->max_native_bytes
+                                              : MEM_DEFAULT_MAX_NATIVE_BYTES;
+    db->debug_flags = opts->debug_flags;
+    db->dirty = true;
+
+    mem_status st = select_backend(db, opts->backend, err);
+    if (st == MEM_OK) {
+        st = mem_schema_open(db, opts, err);
+    }
+    if (st == MEM_OK && sqlite3_prepare_v3(db->sql, k_hydrate_sql, -1, SQLITE_PREPARE_PERSISTENT,
+                                           &db->st_hydrate, NULL) != SQLITE_OK) {
+        st = mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(db->sql));
+    }
+    if (st == MEM_OK) {
+        st = mem_snapshot_rebuild(db, err);
+    }
+    if (st != MEM_OK) {
+        mem_close(db);
+        return st;
+    }
+    *out = db;
+    return MEM_OK;
+}
+
+void mem_close(mem_db *db) {
+    if (db == NULL) {
+        return;
+    }
+    mem_snapshot_drop(db);
+    if (db->backend_ops != NULL) {
+        db->backend_ops->destroy(db->backend_state);
+    }
+    sqlite3_finalize(db->st_hydrate);
+    sqlite3_close_v2(db->sql);
+    pthread_mutex_destroy(&db->mu);
+    free(db);
+}
+
+/* ---------------------------------------------------------------- append */
+
+static mem_status validate_event(const mem_db *db, const mem_event_input *e, uint32_t idx,
+                                 mem_error *err) {
+    if (!mem_id_valid(e->namespace_, MEM_MAX_ID_BYTES))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid namespace", idx);
+    if (!mem_id_valid(e->event_id, MEM_MAX_ID_BYTES))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid event_id", idx);
+    if (!mem_id_valid(e->conversation_id, MEM_MAX_ID_BYTES))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid conversation_id", idx);
+    if (!mem_id_valid(e->role, 64))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid role", idx);
+    if (!mem_id_valid(e->tokenizer, MEM_MAX_ID_BYTES))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid tokenizer", idx);
+    if (!mem_id_valid(e->profile_id, MEM_MAX_ID_BYTES))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid profile_id", idx);
+    if (strcmp(e->profile_id, db->profile.id) != 0)
+        return mem_fail(err, MEM_ERR_INVALID,
+                        "event %u: profile_id does not match the database profile", idx);
+    if (e->created_at_ms < 0)
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: created_at_ms must be >= 0", idx);
+    if (e->text_len > MEM_MAX_TEXT_BYTES || (e->text == NULL && e->text_len != 0))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid text length", idx);
+    if (e->text_len > 0 && !mem_utf8_valid(e->text, e->text_len))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: text is not valid UTF-8", idx);
+    if (e->metadata_len > MEM_MAX_METADATA_BYTES || (e->metadata == NULL && e->metadata_len))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid metadata length", idx);
+    if (e->metadata_len > 0 && !mem_utf8_valid(e->metadata, e->metadata_len))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: metadata is not valid UTF-8", idx);
+    if (e->chunk_count > MEM_MAX_CHUNKS_PER_EVENT || (e->chunks == NULL && e->chunk_count))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid chunk count", idx);
+    uint32_t prev_end = 0;
+    for (uint32_t c = 0; c < e->chunk_count; c++) {
+        const mem_chunk_input *ch = &e->chunks[c];
+        if (ch->byte_start >= ch->byte_end || ch->byte_end > e->text_len)
+            return mem_fail(err, MEM_ERR_INVALID, "event %u chunk %u: bad byte range", idx, c);
+        if (ch->byte_start < prev_end)
+            return mem_fail(err, MEM_ERR_INVALID,
+                            "event %u chunk %u: chunks must be sorted and non-overlapping", idx,
+                            c);
+        if (!mem_utf8_boundary(e->text, e->text_len, ch->byte_start) ||
+            !mem_utf8_boundary(e->text, e->text_len, ch->byte_end))
+            return mem_fail(err, MEM_ERR_INVALID,
+                            "event %u chunk %u: offsets split a UTF-8 sequence", idx, c);
+        if (ch->token_count < 1 || ch->token_count > MEM_MAX_CHUNK_TOKENS)
+            return mem_fail(err, MEM_ERR_INVALID, "event %u chunk %u: token_count out of range",
+                            idx, c);
+        if (ch->vector == NULL)
+            return mem_fail(err, MEM_ERR_INVALID, "event %u chunk %u: vector missing", idx, c);
+        prev_end = ch->byte_end;
+    }
+    return MEM_OK;
+}
+
+typedef struct stmts {
+    sqlite3_stmt *find, *ins_event, *ins_chunk, *ins_emb, *old_chunks;
+} stmts;
+
+static void stmts_free(stmts *s) {
+    sqlite3_finalize(s->find);
+    sqlite3_finalize(s->ins_event);
+    sqlite3_finalize(s->ins_chunk);
+    sqlite3_finalize(s->ins_emb);
+    sqlite3_finalize(s->old_chunks);
+}
+
+static bool stmts_prepare(sqlite3 *sql, stmts *s) {
+    return sqlite3_prepare_v2(sql,
+                              "SELECT pk, conversation_id, ordinal, role, text, created_at_ms, "
+                              "metadata FROM events WHERE namespace = ? AND event_id = ?",
+                              -1, &s->find, NULL) == SQLITE_OK &&
+           sqlite3_prepare_v2(sql,
+                              "INSERT INTO events (namespace, event_id, conversation_id, "
+                              "ordinal, role, text, created_at_ms, metadata) "
+                              "VALUES (?,?,?,?,?,?,?,?)",
+                              -1, &s->ins_event, NULL) == SQLITE_OK &&
+           sqlite3_prepare_v2(sql,
+                              "INSERT INTO chunks (event_pk, seq, byte_start, byte_end, "
+                              "token_count, tokenizer) VALUES (?,?,?,?,?,?)",
+                              -1, &s->ins_chunk, NULL) == SQLITE_OK &&
+           sqlite3_prepare_v2(sql,
+                              "INSERT INTO embeddings (chunk_id, profile_id, dim, vector) "
+                              "VALUES (?,?,?,?)",
+                              -1, &s->ins_emb, NULL) == SQLITE_OK &&
+           sqlite3_prepare_v2(sql,
+                              "SELECT c.id, c.byte_start, c.byte_end, c.token_count, "
+                              "c.tokenizer, m.profile_id, m.vector FROM chunks c "
+                              "LEFT JOIN embeddings m ON m.chunk_id = c.id "
+                              "WHERE c.event_pk = ? ORDER BY c.seq",
+                              -1, &s->old_chunks, NULL) == SQLITE_OK;
+}
+
+static bool blob_eq(sqlite3_stmt *st, int col, const void *p, size_t n) {
+    if (sqlite3_column_type(st, col) == SQLITE_NULL) {
+        return n == 0;
+    }
+    const void *b = sqlite3_column_blob(st, col);
+    size_t bn = (size_t)sqlite3_column_bytes(st, col);
+    return bn == n && (n == 0 || memcmp(b, p, n) == 0);
+}
+
+static int64_t count_vectors(mem_db *db) {
+    sqlite3_stmt *st = NULL;
+    int64_t v = 0;
+    if (sqlite3_prepare_v2(db->sql, "SELECT count(*) FROM embeddings", -1, &st, NULL) ==
+            SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW) {
+        v = sqlite3_column_int64(st, 0);
+    }
+    sqlite3_finalize(st);
+    return v;
+}
+
+static bool text_eq(sqlite3_stmt *st, int col, const char *s) {
+    const unsigned char *v = sqlite3_column_text(st, col);
+    return v != NULL && strcmp((const char *)v, s) == 0;
+}
+
+/* Compares an existing event row (find statement positioned on it) and its
+ * chunks against the input. vecs holds the normalized LE vectors. */
+static mem_status compare_existing(stmts *s, const mem_event_input *e, const uint8_t *vecs,
+                                   size_t vec_bytes, const char *profile_id, int64_t pk,
+                                   mem_append_result *res) {
+    sqlite3_stmt *f = s->find;
+    bool same = text_eq(f, 1, e->conversation_id) && sqlite3_column_int64(f, 2) == e->ordinal &&
+                text_eq(f, 3, e->role) && blob_eq(f, 4, e->text, e->text_len) &&
+                sqlite3_column_int64(f, 5) == e->created_at_ms &&
+                (e->metadata_len == 0 ? sqlite3_column_type(f, 6) == SQLITE_NULL
+                                      : blob_eq(f, 6, e->metadata, e->metadata_len));
+    if (!same) {
+        return MEM_ERR_CONFLICT;
+    }
+    sqlite3_stmt *oc = s->old_chunks;
+    sqlite3_reset(oc);
+    sqlite3_bind_int64(oc, 1, pk);
+    uint32_t n = 0;
+    int64_t first = 0, prev = 0;
+    int rc;
+    while ((rc = sqlite3_step(oc)) == SQLITE_ROW) {
+        if (n >= e->chunk_count) {
+            return MEM_ERR_CONFLICT;
+        }
+        const mem_chunk_input *ch = &e->chunks[n];
+        int64_t id = sqlite3_column_int64(oc, 0);
+        if (sqlite3_column_int64(oc, 1) != ch->byte_start ||
+            sqlite3_column_int64(oc, 2) != ch->byte_end ||
+            sqlite3_column_int64(oc, 3) != ch->token_count || !text_eq(oc, 4, e->tokenizer) ||
+            !text_eq(oc, 5, profile_id) ||
+            !blob_eq(oc, 6, vecs + (size_t)n * vec_bytes, vec_bytes)) {
+            return MEM_ERR_CONFLICT;
+        }
+        if (n == 0) {
+            first = id;
+        } else if (id != prev + 1) {
+            return MEM_ERR_INTERNAL;
+        }
+        prev = id;
+        n++;
+    }
+    if (rc != SQLITE_DONE) {
+        return MEM_ERR_IO;
+    }
+    if (n != e->chunk_count) {
+        return MEM_ERR_CONFLICT;
+    }
+    *res = (mem_append_result){
+        .event_pk = pk, .first_chunk_id = first, .chunk_count = n, .replayed = true};
+    return MEM_OK;
+}
+
+static mem_status insert_event(mem_db *db, stmts *s, const mem_event_input *e,
+                               const uint8_t *vecs, size_t vec_bytes, mem_append_result *res,
+                               mem_error *err, uint32_t idx) {
+    sqlite3_stmt *ie = s->ins_event;
+    sqlite3_reset(ie);
+    sqlite3_bind_text(ie, 1, e->namespace_, -1, SQLITE_STATIC);
+    sqlite3_bind_text(ie, 2, e->event_id, -1, SQLITE_STATIC);
+    sqlite3_bind_text(ie, 3, e->conversation_id, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(ie, 4, e->ordinal);
+    sqlite3_bind_text(ie, 5, e->role, -1, SQLITE_STATIC);
+    sqlite3_bind_blob64(ie, 6, e->text_len ? (const void *)e->text : "", e->text_len,
+                        SQLITE_STATIC);
+    sqlite3_bind_int64(ie, 7, e->created_at_ms);
+    if (e->metadata_len > 0) {
+        sqlite3_bind_blob64(ie, 8, e->metadata, e->metadata_len, SQLITE_STATIC);
+    } else {
+        sqlite3_bind_null(ie, 8);
+    }
+    int rc = sqlite3_step(ie);
+    if (rc != SQLITE_DONE) {
+        return mem_fail(err, mem_sqlite_status(rc), "event %u: insert failed: %s", idx,
+                        sqlite3_errmsg(db->sql));
+    }
+    int64_t pk = sqlite3_last_insert_rowid(db->sql);
+    int64_t first = 0;
+    for (uint32_t c = 0; c < e->chunk_count; c++) {
+        const mem_chunk_input *ch = &e->chunks[c];
+        sqlite3_stmt *ic = s->ins_chunk;
+        sqlite3_reset(ic);
+        sqlite3_bind_int64(ic, 1, pk);
+        sqlite3_bind_int64(ic, 2, c);
+        sqlite3_bind_int64(ic, 3, ch->byte_start);
+        sqlite3_bind_int64(ic, 4, ch->byte_end);
+        sqlite3_bind_int64(ic, 5, ch->token_count);
+        sqlite3_bind_text(ic, 6, e->tokenizer, -1, SQLITE_STATIC);
+        if ((rc = sqlite3_step(ic)) != SQLITE_DONE) {
+            return mem_fail(err, mem_sqlite_status(rc), "event %u: chunk insert failed: %s",
+                            idx, sqlite3_errmsg(db->sql));
+        }
+        int64_t cid = sqlite3_last_insert_rowid(db->sql);
+        if (c == 0) {
+            first = cid;
+        } else if (cid != first + c) {
+            return mem_fail(err, MEM_ERR_INTERNAL, "event %u: non-contiguous chunk ids", idx);
+        }
+        sqlite3_stmt *im = s->ins_emb;
+        sqlite3_reset(im);
+        sqlite3_bind_int64(im, 1, cid);
+        sqlite3_bind_text(im, 2, db->profile.id, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(im, 3, db->profile.dim);
+        sqlite3_bind_blob64(im, 4, vecs + (size_t)c * vec_bytes, vec_bytes, SQLITE_STATIC);
+        if ((rc = sqlite3_step(im)) != SQLITE_DONE) {
+            return mem_fail(err, mem_sqlite_status(rc), "event %u: embedding insert failed: %s",
+                            idx, sqlite3_errmsg(db->sql));
+        }
+    }
+    *res = (mem_append_result){
+        .event_pk = pk, .first_chunk_id = first, .chunk_count = e->chunk_count};
+    return MEM_OK;
+}
+
+static mem_status publish(mem_db *db, mem_error *err) {
+    if (HOOK(db, MEM_DEBUG_FAIL_PUBLISH_ONCE)) {
+        db->debug_flags &= ~MEM_DEBUG_FAIL_PUBLISH_ONCE;
+        mem_snapshot_drop(db);
+        return mem_fail(err, MEM_ERR_UNAVAILABLE,
+                        "committed; snapshot publication failed (test hook); index dirty");
+    }
+    mem_error tmp = {{0}};
+    mem_status st = mem_snapshot_rebuild(db, &tmp);
+    if (st != MEM_OK) {
+        return mem_fail(err, MEM_ERR_UNAVAILABLE,
+                        "committed; snapshot publication failed, index dirty: %s", tmp.message);
+    }
+    return MEM_OK;
+}
+
+static mem_status append_locked(mem_db *db, const mem_event_input *events, uint32_t count,
+                                mem_append_result *out, mem_error *err) {
+    if (!db->profile.present) {
+        return mem_fail(err, MEM_ERR_INVALID, "no embedding profile configured");
+    }
+    const uint32_t dim = db->profile.dim;
+    const size_t vec_bytes = (size_t)dim * sizeof(float);
+    size_t max_chunks = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        mem_status st = validate_event(db, &events[i], i, err);
+        if (st != MEM_OK) {
+            return st;
+        }
+        if (events[i].chunk_count > max_chunks) {
+            max_chunks = events[i].chunk_count;
+        }
+    }
+
+    /* Scratch: normalized LE vectors for one event at a time. */
+    size_t scratch_bytes = max_chunks * vec_bytes;
+    float *norm = NULL;
+    uint8_t *le = NULL;
+    if (scratch_bytes > 0) {
+        norm = mem_talloc(&db->alloc, vec_bytes);
+        le = mem_talloc(&db->alloc, scratch_bytes);
+        if (norm == NULL || le == NULL) {
+            mem_tfree(&db->alloc, norm, vec_bytes);
+            mem_tfree(&db->alloc, le, scratch_bytes);
+            return mem_fail(err, MEM_ERR_RESOURCE, "append scratch exceeds native memory budget");
+        }
+    }
+    /* Validate all vectors before opening the transaction. */
+    mem_status st = MEM_OK;
+    for (uint32_t i = 0; i < count && st == MEM_OK; i++) {
+        for (uint32_t c = 0; c < events[i].chunk_count; c++) {
+            if (!mem_normalize(events[i].chunks[c].vector, dim, norm)) {
+                st = mem_fail(err, MEM_ERR_INVALID,
+                              "event %u chunk %u: vector has NaN/Inf or zero norm", i, c);
+                break;
+            }
+        }
+    }
+    stmts s = {0};
+    bool in_tx = false;
+    uint64_t new_rows = 0, new_groups = 0, new_strings = 0;
+    if (st != MEM_OK) {
+        goto done;
+    }
+    if (!stmts_prepare(db->sql, &s)) {
+        st = mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(db->sql));
+        goto done;
+    }
+    int rc = sqlite3_exec(db->sql, "BEGIN IMMEDIATE", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        st = mem_fail(err, mem_sqlite_status(rc), "begin: %s", sqlite3_errmsg(db->sql));
+        goto done;
+    }
+    in_tx = true;
+    for (uint32_t i = 0; i < count; i++) {
+        const mem_event_input *e = &events[i];
+        for (uint32_t c = 0; c < e->chunk_count; c++) {
+            mem_normalize(e->chunks[c].vector, dim, norm);
+            mem_store_le_f32(norm, dim, le + (size_t)c * vec_bytes);
+        }
+        sqlite3_reset(s.find);
+        sqlite3_bind_text(s.find, 1, e->namespace_, -1, SQLITE_STATIC);
+        sqlite3_bind_text(s.find, 2, e->event_id, -1, SQLITE_STATIC);
+        rc = sqlite3_step(s.find);
+        if (rc == SQLITE_ROW) {
+            int64_t pk = sqlite3_column_int64(s.find, 0);
+            st = compare_existing(&s, e, le, vec_bytes, db->profile.id, pk, &out[i]);
+            if (st == MEM_ERR_CONFLICT) {
+                mem_set_err(err, "event %u: conflicting replay of an existing event_id", i);
+            } else if (st != MEM_OK) {
+                mem_set_err(err, "event %u: replay comparison failed", i);
+            }
+        } else if (rc == SQLITE_DONE) {
+            st = insert_event(db, &s, e, le, vec_bytes, &out[i], err, i);
+            new_rows += e->chunk_count;
+            new_groups += e->chunk_count ? 1 : 0;
+            new_strings += strlen(e->namespace_) + strlen(e->conversation_id) + 2;
+        } else {
+            st = mem_fail(err, mem_sqlite_status(rc), "lookup: %s", sqlite3_errmsg(db->sql));
+        }
+        sqlite3_reset(s.find);
+        if (st != MEM_OK) {
+            goto done;
+        }
+    }
+    /* Reject over-budget operations before commit. The old snapshot and the
+     * append scratch are released before the rebuild, so the projection
+     * counts only other live allocations plus the new snapshot. */
+    if (new_rows > 0) {
+        uint64_t cur_rows = 0;
+        if (db->snap == NULL) {
+            cur_rows = (uint64_t)count_vectors(db);
+        } else {
+            cur_rows = db->snap->rows;
+        }
+        size_t est = 0;
+        uint64_t other = db->alloc.current - (db->snap ? db->snap->total_bytes : 0) -
+                         (scratch_bytes > 0 ? scratch_bytes + vec_bytes : 0);
+        if (!mem_snapshot_estimate(cur_rows + new_rows, dim, db->snap_groups + new_groups,
+                                   db->snap_string_bytes + new_strings, &est) ||
+            est > db->alloc.budget || other > db->alloc.budget - est) {
+            st = mem_fail(err, MEM_ERR_RESOURCE,
+                          "append would grow the vector snapshot to %llu vectors, exceeding the "
+                          "native memory budget (%llu bytes)",
+                          (unsigned long long)(cur_rows + new_rows),
+                          (unsigned long long)db->alloc.budget);
+            goto done;
+        }
+    }
+
+    if (HOOK(db, MEM_DEBUG_CRASH_BEFORE_COMMIT)) {
+        _exit(77);
+    }
+    rc = sqlite3_exec(db->sql, "COMMIT", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        st = mem_fail(err, mem_sqlite_status(rc), "commit: %s", sqlite3_errmsg(db->sql));
+        goto done;
+    }
+    in_tx = false;
+    mem_tfree(&db->alloc, norm, vec_bytes);
+    mem_tfree(&db->alloc, le, scratch_bytes);
+    norm = NULL;
+    le = NULL;
+    if (new_rows > 0 || db->dirty) {
+        st = publish(db, err);
+    }
+
+done:
+    if (in_tx) {
+        sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
+    }
+    stmts_free(&s);
+    mem_tfree(&db->alloc, norm, vec_bytes);
+    mem_tfree(&db->alloc, le, scratch_bytes);
+    return st;
+}
+
+mem_status mem_append(mem_db *db, const mem_event_input *events, uint32_t count,
+                      mem_append_result *out, mem_error *err) {
+    if (db == NULL || events == NULL || out == NULL || count == 0) {
+        return mem_fail(err, MEM_ERR_INVALID, "db, events and out are required; count >= 1");
+    }
+    pthread_mutex_lock(&db->mu);
+    mem_status st = append_locked(db, events, count, out, err);
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
+/* ---------------------------------------------------------------- search */
+
+static const mem_ns_range *find_ns(const mem_snapshot *s, const char *ns) {
+    uint32_t lo = 0, hi = s->ns_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        int c = strcmp(s->ns[mid].name, ns);
+        if (c == 0) return &s->ns[mid];
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return NULL;
+}
+
+static const mem_conv_range *find_conv(const mem_snapshot *s, const mem_ns_range *r,
+                                       const char *cv) {
+    uint32_t lo = r->conv_first, hi = r->conv_first + r->conv_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        int c = strcmp(s->conv[mid].name, cv);
+        if (c == 0) return &s->conv[mid];
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return NULL;
+}
+
+typedef struct hit_row {
+    int64_t chunk_id, event_pk, ordinal, created;
+    uint32_t bs, be;
+    float score;
+    const unsigned char *s[4]; /* event_id, namespace, conversation, role */
+    size_t sl[4];
+    const void *span;
+    size_t span_len;
+} hit_row;
+
+static mem_status hydrate(mem_db *db, const mem_topk_item *items, uint32_t n,
+                          mem_results **out, mem_error *err) {
+    /* Pass A: compute size. Pass B: copy. Statement re-stepped per hit. */
+    size_t total = sizeof(mem_results) + (size_t)n * sizeof(mem_hit);
+    size_t backend_len = strlen(db->caps.name) + 1, prof_len = strlen(db->profile.id) + 1;
+    total += backend_len + prof_len;
+    for (int pass = 0; pass < 2; pass++) {
+        mem_results *r = NULL;
+        char *cursor = NULL;
+        if (pass == 1) {
+            r = calloc(1, total);
+            if (r == NULL) {
+                return mem_fail(err, MEM_ERR_RESOURCE, "out of memory for results");
+            }
+            r->hits = (mem_hit *)(r + 1);
+            r->count = n;
+            cursor = (char *)(r->hits + n);
+            memcpy(cursor, db->caps.name, backend_len);
+            r->backend = cursor;
+            cursor += backend_len;
+            memcpy(cursor, db->profile.id, prof_len);
+            r->profile_id = cursor;
+            cursor += prof_len;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            sqlite3_stmt *st = db->st_hydrate;
+            sqlite3_reset(st);
+            sqlite3_bind_int64(st, 1, items[i].chunk_id);
+            if (sqlite3_step(st) != SQLITE_ROW) {
+                sqlite3_reset(st);
+                free(r);
+                return mem_fail(err, MEM_ERR_INTERNAL, "hit chunk %lld missing from storage",
+                                (long long)items[i].chunk_id);
+            }
+            const int str_cols[4] = {1, 2, 3, 4};
+            if (pass == 0) {
+                for (int k = 0; k < 4; k++) {
+                    total += (size_t)sqlite3_column_bytes(st, str_cols[k]) + 1;
+                }
+                total += (size_t)sqlite3_column_bytes(st, 9) + 1;
+            } else {
+                mem_hit *h = &r->hits[i];
+                const char **dst[4] = {&h->event_id, &h->namespace_, &h->conversation_id,
+                                       &h->role};
+                for (int k = 0; k < 4; k++) {
+                    const unsigned char *v = sqlite3_column_text(st, str_cols[k]);
+                    size_t len = (size_t)sqlite3_column_bytes(st, str_cols[k]);
+                    if (len) memcpy(cursor, v, len);
+                    cursor[len] = '\0';
+                    *dst[k] = cursor;
+                    cursor += len + 1;
+                }
+                const void *span = sqlite3_column_blob(st, 9);
+                size_t sl = (size_t)sqlite3_column_bytes(st, 9);
+                if (sl) memcpy(cursor, span, sl);
+                cursor[sl] = '\0';
+                h->span = (const uint8_t *)cursor;
+                h->span_len = sl;
+                cursor += sl + 1;
+                h->chunk_id = items[i].chunk_id;
+                h->score = items[i].score;
+                h->event_pk = sqlite3_column_int64(st, 0);
+                h->ordinal = sqlite3_column_int64(st, 5);
+                h->created_at_ms = sqlite3_column_int64(st, 6);
+                h->byte_start = (uint32_t)sqlite3_column_int64(st, 7);
+                h->byte_end = (uint32_t)sqlite3_column_int64(st, 8);
+            }
+            sqlite3_reset(st);
+        }
+        if (pass == 1) {
+            *out = r;
+        }
+    }
+    return MEM_OK;
+}
+
+static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_results **out,
+                                mem_error *err) {
+    uint64_t t0 = mem_now_ns();
+    if (!db->profile.present) {
+        return mem_fail(err, MEM_ERR_INVALID, "no embedding profile configured");
+    }
+    if (req->dim != db->profile.dim) {
+        return mem_fail(err, MEM_ERR_INVALID, "query dim %u does not match profile dim %u",
+                        req->dim, db->profile.dim);
+    }
+    float q[MEM_MAX_DIM];
+    if (!mem_normalize(req->query, req->dim, q)) {
+        return mem_fail(err, MEM_ERR_INVALID, "query vector has NaN/Inf or zero norm");
+    }
+    mem_timings tm = {0};
+    if (db->dirty) {
+        uint64_t r0 = mem_now_ns();
+        mem_status st = mem_snapshot_rebuild(db, err);
+        if (st != MEM_OK) {
+            return st == MEM_ERR_RESOURCE ? st : MEM_ERR_UNAVAILABLE;
+        }
+        tm.rebuild_ns = mem_now_ns() - r0;
+    }
+    const mem_snapshot *s = db->snap;
+    uint64_t lo = 0, hi = 0;
+    const mem_ns_range *nr = find_ns(s, req->namespace_);
+    if (nr != NULL) {
+        if (req->conversation_id != NULL) {
+            const mem_conv_range *cr = find_conv(s, nr, req->conversation_id);
+            if (cr != NULL) {
+                lo = cr->lo;
+                hi = cr->hi;
+            }
+        } else {
+            lo = nr->lo;
+            hi = nr->hi;
+        }
+    }
+    mem_topk_item items[MEM_MAX_TOP_K];
+    uint32_t n = 0;
+    if (hi > lo) {
+        uint64_t s0 = mem_now_ns();
+        mem_backend_timing bt = {0};
+        char msg[200] = {0};
+        mem_status st =
+            db->backend_ops->score(db->backend_state, s->backend_snap, q, lo, hi, &bt, msg,
+                                   sizeof msg);
+        db->dispatches++;
+        if (st != MEM_OK) {
+            return mem_fail(err, st, "backend %s: score failed: %s", db->caps.name, msg);
+        }
+        uint64_t s1 = mem_now_ns();
+        n = mem_topk(s->scores, s->chunk_ids, lo, hi, req->top_k, items);
+        uint64_t s2 = mem_now_ns();
+        tm.score_ns = s1 - s0;
+        tm.dispatch_ns = bt.dispatch_ns;
+        tm.sync_ns = bt.sync_ns;
+        tm.topk_ns = s2 - s1;
+    }
+    uint64_t h0 = mem_now_ns();
+    mem_status st = hydrate(db, items, n, out, err);
+    if (st != MEM_OK) {
+        return st;
+    }
+    db->searches++;
+    (*out)->eligible = hi - lo;
+    tm.hydrate_ns = mem_now_ns() - h0;
+    tm.total_ns = mem_now_ns() - t0;
+    (*out)->timings = tm;
+    return MEM_OK;
+}
+
+mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **out,
+                      mem_error *err) {
+    if (out != NULL) {
+        *out = NULL;
+    }
+    if (db == NULL || req == NULL || out == NULL ||
+        req->struct_size < sizeof(mem_search_request)) {
+        return mem_fail(err, MEM_ERR_INVALID, "db, req (with struct_size) and out are required");
+    }
+    if (!mem_id_valid(req->namespace_, MEM_MAX_ID_BYTES)) {
+        return mem_fail(err, MEM_ERR_INVALID, "namespace is required");
+    }
+    if (req->conversation_id != NULL && !mem_id_valid(req->conversation_id, MEM_MAX_ID_BYTES)) {
+        return mem_fail(err, MEM_ERR_INVALID, "invalid conversation_id");
+    }
+    if (req->top_k < 1 || req->top_k > MEM_MAX_TOP_K) {
+        return mem_fail(err, MEM_ERR_INVALID, "top_k must be in 1..%u", MEM_MAX_TOP_K);
+    }
+    if (req->query == NULL || req->dim == 0 || req->dim > MEM_MAX_DIM) {
+        return mem_fail(err, MEM_ERR_INVALID, "query vector and dim are required");
+    }
+    pthread_mutex_lock(&db->mu);
+    mem_status st = search_locked(db, req, out, err);
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
+void mem_free_results(mem_results *results) { free(results); }
+
+/* ---------------------------------------------------------------- delete */
+
+static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id,
+                                mem_error *err) {
+    sqlite3_stmt *st = NULL;
+    mem_status out = MEM_OK;
+    int rc = sqlite3_exec(db->sql, "BEGIN IMMEDIATE", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        return mem_fail(err, mem_sqlite_status(rc), "begin: %s", sqlite3_errmsg(db->sql));
+    }
+    rc = sqlite3_prepare_v2(db->sql, "SELECT pk FROM events WHERE namespace = ? AND event_id = ?",
+                            -1, &st, NULL);
+    int64_t pk = 0;
+    if (rc == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, ns, -1, SQLITE_STATIC);
+        sqlite3_bind_text(st, 2, event_id, -1, SQLITE_STATIC);
+        rc = sqlite3_step(st);
+    }
+    if (rc == SQLITE_ROW) {
+        pk = sqlite3_column_int64(st, 0);
+    } else if (rc == SQLITE_DONE) {
+        out = mem_fail(err, MEM_ERR_NOT_FOUND, "event not found");
+    } else {
+        out = mem_fail(err, MEM_ERR_IO, "lookup: %s", sqlite3_errmsg(db->sql));
+    }
+    sqlite3_finalize(st);
+    st = NULL;
+    static const char *const dels[] = {
+        "DELETE FROM embeddings WHERE chunk_id IN (SELECT id FROM chunks WHERE event_pk = ?)",
+        "DELETE FROM chunks WHERE event_pk = ?",
+        "DELETE FROM events WHERE pk = ?",
+    };
+    for (size_t i = 0; out == MEM_OK && i < sizeof dels / sizeof dels[0]; i++) {
+        rc = sqlite3_prepare_v2(db->sql, dels[i], -1, &st, NULL);
+        if (rc == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, pk);
+            rc = sqlite3_step(st);
+        }
+        if (rc != SQLITE_DONE) {
+            out = mem_fail(err, mem_sqlite_status(rc), "delete: %s", sqlite3_errmsg(db->sql));
+        }
+        sqlite3_finalize(st);
+        st = NULL;
+    }
+    if (out != MEM_OK) {
+        sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
+        return out;
+    }
+    rc = sqlite3_exec(db->sql, "COMMIT", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
+        return mem_fail(err, mem_sqlite_status(rc), "commit: %s", sqlite3_errmsg(db->sql));
+    }
+    return publish(db, err);
+}
+
+mem_status mem_delete(mem_db *db, const char *namespace_, const char *event_id,
+                      mem_error *err) {
+    if (db == NULL || !mem_id_valid(namespace_, MEM_MAX_ID_BYTES) ||
+        !mem_id_valid(event_id, MEM_MAX_ID_BYTES)) {
+        return mem_fail(err, MEM_ERR_INVALID, "db, namespace and event_id are required");
+    }
+    pthread_mutex_lock(&db->mu);
+    mem_status st = delete_locked(db, namespace_, event_id, err);
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
+/* ----------------------------------------------------------------- stats */
+
+static int64_t count_rows(mem_db *db, const char *sql) {
+    sqlite3_stmt *st = NULL;
+    int64_t v = -1;
+    if (sqlite3_prepare_v2(db->sql, sql, -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW) {
+        v = sqlite3_column_int64(st, 0);
+    }
+    sqlite3_finalize(st);
+    return v;
+}
+
+mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err) {
+    if (db == NULL || out == NULL || out->struct_size < sizeof(mem_stats_out)) {
+        return mem_fail(err, MEM_ERR_INVALID, "db and out (with struct_size) are required");
+    }
+    pthread_mutex_lock(&db->mu);
+    int64_t ev = count_rows(db, "SELECT count(*) FROM events");
+    int64_t ch = count_rows(db, "SELECT count(*) FROM chunks");
+    int64_t ve = count_rows(db, "SELECT count(*) FROM embeddings");
+    int64_t pages = count_rows(db, "PRAGMA page_count");
+    int64_t psize = count_rows(db, "PRAGMA page_size");
+    mem_status st = MEM_OK;
+    if (ev < 0 || ch < 0 || ve < 0 || pages < 0 || psize < 0) {
+        st = mem_fail(err, MEM_ERR_IO, "stats: %s", sqlite3_errmsg(db->sql));
+    } else {
+        size_t sz = out->struct_size;
+        *out = (mem_stats_out){
+            .struct_size = sz,
+            .events = (uint64_t)ev,
+            .chunks = (uint64_t)ch,
+            .vectors = (uint64_t)ve,
+            .dim = db->profile.present ? db->profile.dim : 0,
+            .index_dirty = db->dirty,
+            .native_bytes = db->alloc.current,
+            .native_bytes_peak = db->alloc.peak,
+            .native_bytes_budget = db->alloc.budget,
+            .native_allocs = db->alloc.count,
+            .snapshot_rebuilds = db->rebuilds,
+            .searches = db->searches,
+            .backend_dispatches = db->dispatches,
+            .db_bytes = (uint64_t)(pages * psize),
+        };
+        snprintf(out->profile_id, sizeof out->profile_id, "%s",
+                 db->profile.present ? db->profile.id : "");
+        snprintf(out->backend, sizeof out->backend, "%s", db->caps.name);
+        snprintf(out->backend_reason, sizeof out->backend_reason, "%s", db->backend_reason);
+    }
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
+/* ---------------------------------------------------------------- backup */
+
+mem_status mem_backup(mem_db *db, const char *dest_path, mem_error *err) {
+    if (db == NULL || dest_path == NULL || dest_path[0] == '\0') {
+        return mem_fail(err, MEM_ERR_INVALID, "db and dest_path are required");
+    }
+    int fd = open(dest_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {
+        return mem_fail(err, errno == EEXIST ? MEM_ERR_CONFLICT : MEM_ERR_IO,
+                        "backup destination: %s", strerror(errno));
+    }
+    close(fd);
+    sqlite3 *dst = NULL;
+    int rc = sqlite3_open_v2(dest_path, &dst, SQLITE_OPEN_READWRITE, NULL);
+    mem_status st = MEM_OK;
+    if (rc != SQLITE_OK) {
+        st = mem_fail(err, MEM_ERR_IO, "backup open: %s", sqlite3_errstr(rc));
+    } else {
+        pthread_mutex_lock(&db->mu);
+        sqlite3_backup *b = sqlite3_backup_init(dst, "main", db->sql, "main");
+        if (b == NULL) {
+            st = mem_fail(err, MEM_ERR_IO, "backup init: %s", sqlite3_errmsg(dst));
+        } else {
+            rc = sqlite3_backup_step(b, -1);
+            int frc = sqlite3_backup_finish(b);
+            if (rc != SQLITE_DONE || frc != SQLITE_OK) {
+                st = mem_fail(err, mem_sqlite_status(rc == SQLITE_DONE ? frc : rc),
+                              "backup: %s", sqlite3_errstr(rc == SQLITE_DONE ? frc : rc));
+            }
+        }
+        pthread_mutex_unlock(&db->mu);
+    }
+    sqlite3_close_v2(dst);
+    if (st != MEM_OK) {
+        unlink(dest_path);
+    }
+    return st;
+}

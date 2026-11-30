@@ -1,0 +1,135 @@
+#ifndef MEM_INTERNAL_H
+#define MEM_INTERNAL_H
+
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "memory.h"
+#include "sqlite3.h"
+#include "../backends/backend.h"
+
+#define MEM_APPLICATION_ID 0x4D454D31 /* "MEM1" */
+
+/* ---- checked arithmetic ---- */
+static inline bool mem_mul_size(size_t a, size_t b, size_t *out) {
+    return !__builtin_mul_overflow(a, b, out);
+}
+static inline bool mem_add_size(size_t a, size_t b, size_t *out) {
+    return !__builtin_add_overflow(a, b, out);
+}
+
+/* ---- errors ---- */
+void mem_set_err(mem_error *err, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+mem_status mem_fail(mem_error *err, mem_status st, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+mem_status mem_sqlite_status(int rc);
+
+/* ---- misc utils ---- */
+uint64_t mem_now_ns(void);
+bool mem_utf8_valid(const uint8_t *s, size_t len);
+bool mem_utf8_boundary(const uint8_t *s, size_t len, size_t off);
+/* Validates a required identifier: non-NULL, 1..max bytes, valid UTF-8. */
+bool mem_id_valid(const char *s, size_t max);
+size_t mem_page_size(void);
+size_t mem_round_page(size_t n);
+/* Validates finiteness/non-zero norm and writes the normalized vector. */
+bool mem_normalize(const float *in, uint32_t dim, float *out);
+void mem_store_le_f32(const float *in, size_t n, uint8_t *out);
+void mem_load_le_f32(const uint8_t *in, size_t n, float *out);
+
+/* ---- tracked native allocations (per handle, no global state) ---- */
+typedef struct mem_allocator {
+    uint64_t current;
+    uint64_t peak;
+    uint64_t budget;
+    uint64_t count;
+} mem_allocator;
+
+/* Page-aligned, zeroed allocation counted against the budget. */
+void *mem_talloc_pages(mem_allocator *a, size_t bytes, size_t *alloc_bytes);
+void *mem_talloc(mem_allocator *a, size_t bytes);
+void mem_tfree(mem_allocator *a, void *p, size_t bytes);
+
+/* ---- snapshot ---- */
+typedef struct mem_conv_range {
+    const char *name;
+    uint64_t lo, hi;
+} mem_conv_range;
+
+typedef struct mem_ns_range {
+    const char *name;
+    uint64_t lo, hi;
+    uint32_t conv_first, conv_count;
+} mem_ns_range;
+
+typedef struct mem_snapshot {
+    uint64_t rows;
+    uint32_t dim;
+    float *matrix;
+    size_t matrix_alloc;
+    float *scores;
+    size_t scores_alloc;
+    int64_t *chunk_ids;
+    size_t chunk_ids_alloc;
+    mem_ns_range *ns;
+    uint32_t ns_count;
+    size_t ns_alloc;
+    mem_conv_range *conv;
+    uint32_t conv_count;
+    size_t conv_alloc;
+    char *strings;
+    size_t strings_alloc;
+    void *backend_snap;
+    size_t total_bytes; /* tracked bytes owned by this snapshot */
+} mem_snapshot;
+
+/* Upper bound on bytes a snapshot with these dimensions needs. */
+bool mem_snapshot_estimate(uint64_t rows, uint32_t dim, uint64_t groups, uint64_t string_bytes,
+                           size_t *out);
+
+/* ---- handle ---- */
+typedef struct mem_profile_owned {
+    bool present;
+    char id[MEM_MAX_ID_BYTES + 1];
+    uint32_t dim;
+} mem_profile_owned;
+
+struct mem_db {
+    pthread_mutex_t mu; /* the only lock; guards everything below */
+    sqlite3 *sql;
+    sqlite3_stmt *st_hydrate;
+    mem_profile_owned profile;
+    mem_allocator alloc;
+
+    const mem_backend_ops *backend_ops;
+    void *backend_state;
+    mem_backend_caps caps;
+    char backend_reason[128];
+
+    mem_snapshot *snap; /* NULL when dirty */
+    bool dirty;
+    uint64_t snap_groups;       /* (namespace, conversation) groups in snap */
+    uint64_t snap_string_bytes; /* names arena size in snap */
+
+    uint32_t debug_flags;
+    uint64_t rebuilds;
+    uint64_t searches;
+    uint64_t dispatches;
+};
+
+mem_status mem_schema_open(mem_db *db, const mem_open_options *opts, mem_error *err);
+mem_status mem_snapshot_rebuild(mem_db *db, mem_error *err);
+void mem_snapshot_drop(mem_db *db);
+
+/* Top-k selection over scores[lo, hi): best by score desc, chunk id asc. */
+typedef struct mem_topk_item {
+    float score;
+    int64_t chunk_id;
+} mem_topk_item;
+uint32_t mem_topk(const float *scores, const int64_t *chunk_ids, uint64_t lo, uint64_t hi,
+                  uint32_t k, mem_topk_item *out);
+
+#endif

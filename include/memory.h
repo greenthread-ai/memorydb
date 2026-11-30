@@ -1,0 +1,230 @@
+/*
+ * libmemory — embedded raw-evidence memory for LLMs (C17, opaque ABI).
+ *
+ * Ownership
+ *   - All input pointers are borrowed for the duration of the call only; the
+ *     library copies everything it keeps. No pointer passed in is retained.
+ *   - Results returned via mem_search are owned by the caller and must be
+ *     released exactly once with mem_free_results.
+ *   - mem_db handles are process-local and must not be shared across fork().
+ *
+ * Threading
+ *   - A mem_db handle may be used from multiple threads. In V0 every public
+ *     call on a handle is serialized by one internal mutex (the only lock;
+ *     lock order is therefore trivial). Calls are synchronous: native and GPU
+ *     work completes before the call returns.
+ *
+ * Units
+ *   - Byte offsets are into the exact original UTF-8 event text.
+ *   - Timestamps are UTC milliseconds since the Unix epoch.
+ *   - Durations are nanoseconds from a monotonic clock.
+ *   - Vectors are FP32; they are normalized once on input. Scores are dot
+ *     products of normalized vectors (cosine similarity), not probabilities.
+ *
+ * Errors
+ *   - Every function returns mem_status. Invalid public input never aborts.
+ *   - If err is non-NULL it receives a NUL-terminated message that never
+ *     contains event text, vectors or secrets.
+ */
+#ifndef MEMORY_H
+#define MEMORY_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MEM_ABI_VERSION 1u
+
+#define MEM_MAX_TOP_K 100u
+#define MEM_MAX_DIM 4096u
+#define MEM_MAX_CHUNK_TOKENS 256u
+#define MEM_MAX_CHUNKS_PER_EVENT 4096u
+#define MEM_MAX_TEXT_BYTES (16u * 1024u * 1024u)
+#define MEM_MAX_METADATA_BYTES (64u * 1024u)
+#define MEM_MAX_ID_BYTES 256u
+#define MEM_DEFAULT_MAX_NATIVE_BYTES (2ull * 1024ull * 1024ull * 1024ull)
+
+typedef enum mem_status {
+    MEM_OK = 0,
+    MEM_ERR_INVALID = 1,     /* invalid argument            -> 400 / INVALID_ARGUMENT */
+    MEM_ERR_CONFLICT = 2,    /* conflicting replay/profile  -> 409 / ALREADY_EXISTS */
+    MEM_ERR_NOT_FOUND = 3,   /* missing event               -> 404 / NOT_FOUND */
+    MEM_ERR_RESOURCE = 4,    /* budget/limit exceeded       -> 429 / RESOURCE_EXHAUSTED */
+    MEM_ERR_UNAVAILABLE = 5, /* backend/index unavailable   -> 503 / UNAVAILABLE */
+    MEM_ERR_IO = 6,          /* storage I/O failure         -> 500 / INTERNAL */
+    MEM_ERR_CORRUPT = 7,     /* malformed persisted data    -> 500 / INTERNAL */
+    MEM_ERR_INTERNAL = 8     /* unexpected                  -> 500 / INTERNAL */
+} mem_status;
+
+typedef enum mem_backend_kind {
+    MEM_BACKEND_AUTO = 0,    /* best available; may fall back, reports reason */
+    MEM_BACKEND_CPU = 1,     /* optimized CPU */
+    MEM_BACKEND_CPU_REF = 2, /* scalar reference */
+    MEM_BACKEND_METAL = 3    /* Metal; fails clearly if unavailable */
+} mem_backend_kind;
+
+typedef struct mem_error {
+    char message[256];
+} mem_error;
+
+/* Embedding profile. One profile per database in V0. All strings required. */
+typedef struct mem_profile {
+    const char *id;
+    uint32_t dim;
+    const char *provider;
+    const char *model;
+    const char *revision;
+    const char *tokenizer;
+    const char *normalization;
+} mem_profile;
+
+typedef struct mem_open_options {
+    size_t struct_size;            /* sizeof(mem_open_options) */
+    const char *path;              /* database file path (required) */
+    mem_backend_kind backend;
+    uint64_t max_native_bytes;     /* 0 = MEM_DEFAULT_MAX_NATIVE_BYTES */
+    uint32_t busy_timeout_ms;      /* 0 = 5000 */
+    bool synchronous_normal;       /* false (default) = synchronous FULL */
+    const mem_profile *profile;    /* NULL = use the profile stored in the DB */
+    uint32_t debug_flags;          /* test hooks; ignored unless built with them */
+} mem_open_options;
+
+/* Test hooks (only honoured when built with MEM_ENABLE_TEST_HOOKS). */
+#define MEM_DEBUG_CRASH_BEFORE_COMMIT 0x1u /* _exit(77) mid-transaction */
+#define MEM_DEBUG_FAIL_PUBLISH_ONCE 0x2u   /* next snapshot publication fails */
+
+typedef struct mem_chunk_input {
+    uint32_t byte_start;      /* inclusive, on a UTF-8 boundary */
+    uint32_t byte_end;        /* exclusive, on a UTF-8 boundary */
+    uint32_t token_count;     /* 1..MEM_MAX_CHUNK_TOKENS */
+    const float *vector;      /* profile dim floats; normalized by the engine */
+} mem_chunk_input;
+
+typedef struct mem_event_input {
+    const char *namespace_;   /* required, 1..MEM_MAX_ID_BYTES */
+    const char *event_id;     /* required, unique within namespace */
+    const char *conversation_id; /* required, 1..MEM_MAX_ID_BYTES */
+    int64_t ordinal;          /* stable order within the conversation */
+    const char *role;         /* required, e.g. "user" */
+    const uint8_t *text;      /* exact original UTF-8 bytes (may contain NUL) */
+    size_t text_len;
+    int64_t created_at_ms;    /* UTC, >= 0 */
+    const uint8_t *metadata;  /* optional UTF-8 (JSON by convention) */
+    size_t metadata_len;
+    const char *tokenizer;    /* tokenizer version used for token_count */
+    const char *profile_id;   /* must equal the database profile */
+    const mem_chunk_input *chunks; /* sorted, non-overlapping */
+    uint32_t chunk_count;
+} mem_event_input;
+
+typedef struct mem_append_result {
+    int64_t event_pk;         /* internal stable event key */
+    int64_t first_chunk_id;   /* chunk IDs are first..first+chunk_count-1 */
+    uint32_t chunk_count;
+    bool replayed;            /* identical replay of an existing event */
+} mem_append_result;
+
+typedef struct mem_search_request {
+    size_t struct_size;       /* sizeof(mem_search_request) */
+    const char *namespace_;   /* required; applied before scoring */
+    const char *conversation_id; /* optional filter; NULL = all */
+    const float *query;
+    uint32_t dim;
+    uint32_t top_k;           /* 1..MEM_MAX_TOP_K */
+} mem_search_request;
+
+typedef struct mem_hit {
+    int64_t chunk_id;
+    int64_t event_pk;
+    const char *event_id;
+    const char *namespace_;
+    const char *conversation_id;
+    const char *role;
+    int64_t ordinal;
+    int64_t created_at_ms;
+    uint32_t byte_start;
+    uint32_t byte_end;
+    const uint8_t *span;      /* raw source bytes [byte_start, byte_end) */
+    size_t span_len;
+    float score;
+} mem_hit;
+
+typedef struct mem_timings {
+    uint64_t total_ns;
+    uint64_t score_ns;        /* backend dot products incl. dispatch/sync */
+    uint64_t dispatch_ns;     /* backend-reported submit time (0 on CPU) */
+    uint64_t sync_ns;         /* backend-reported wait time (0 on CPU) */
+    uint64_t topk_ns;
+    uint64_t hydrate_ns;      /* SQLite lookup of hit provenance */
+    uint64_t rebuild_ns;      /* dirty-index rebuild performed by this call */
+} mem_timings;
+
+typedef struct mem_results {
+    uint32_t count;
+    mem_hit *hits;            /* sorted by score desc, chunk_id asc */
+    uint64_t eligible;        /* vectors scanned after filtering */
+    const char *backend;      /* effective backend name */
+    const char *profile_id;
+    mem_timings timings;
+} mem_results;
+
+typedef struct mem_stats_out {
+    size_t struct_size;       /* sizeof(mem_stats_out) */
+    uint64_t events;
+    uint64_t chunks;
+    uint64_t vectors;
+    uint32_t dim;
+    char profile_id[MEM_MAX_ID_BYTES + 1];
+    char backend[32];         /* effective backend */
+    char backend_reason[128]; /* why auto chose it */
+    bool index_dirty;
+    uint64_t native_bytes;
+    uint64_t native_bytes_peak;
+    uint64_t native_bytes_budget;
+    uint64_t native_allocs;   /* cumulative allocation count */
+    uint64_t snapshot_rebuilds;
+    uint64_t searches;
+    uint64_t backend_dispatches; /* native backend scoring calls */
+    uint64_t db_bytes;        /* main database file size (excl. WAL) */
+} mem_stats_out;
+
+typedef struct mem_db mem_db;
+
+uint32_t mem_abi_version(void);
+const char *mem_status_name(mem_status status);
+
+mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err);
+/* Closes and frees the handle. Safe with NULL. */
+void mem_close(mem_db *db);
+
+/* Atomically appends a batch of events (all or nothing). out must have
+ * room for count results. Returns only after commit and snapshot
+ * publication; if publication fails the data is committed, the index is
+ * marked dirty (rebuilt before the next successful search) and
+ * MEM_ERR_UNAVAILABLE is returned — an identical replay then succeeds. */
+mem_status mem_append(mem_db *db, const mem_event_input *events, uint32_t count,
+                      mem_append_result *out, mem_error *err);
+
+mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **out,
+                      mem_error *err);
+void mem_free_results(mem_results *results);
+
+/* Deletes an event and its chunks/vectors. Logical deletion only: data may
+ * persist in backups, WAL frames or SSD blocks. */
+mem_status mem_delete(mem_db *db, const char *namespace_, const char *event_id,
+                      mem_error *err);
+
+mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err);
+
+/* Consistent snapshot via the SQLite backup API. dest_path must not exist. */
+mem_status mem_backup(mem_db *db, const char *dest_path, mem_error *err);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MEMORY_H */
