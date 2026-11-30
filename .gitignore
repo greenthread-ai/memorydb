@@ -3,3 +3,5 @@ bench/results/*/raw/
 .DS_Store
 tools/bin/
 bin/
+models/
+.run/

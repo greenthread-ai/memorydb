@@ -228,6 +228,11 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 	if err := s.embedEvents(ctx, evs, st.Dim); err != nil {
 		return nil, err
 	}
+	for i := range evs {
+		if evs[i].Tokenizer == "" { // events without chunks still record a tokenizer label
+			evs[i].Tokenizer = "none"
+		}
+	}
 	release, err := s.admit(ctx)
 	if err != nil {
 		return nil, err

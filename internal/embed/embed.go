@@ -26,8 +26,12 @@ func New(c Config) (Embedder, error) {
 	switch c.Provider {
 	case "", "none":
 		return nil, nil
+	case "llamacpp":
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return NewLlamaCpp(ctx, c)
 	}
-	return nil, fmt.Errorf("MEMORY_EMBED_PROVIDER=%s is not implemented in this build", c.Provider)
+	return nil, fmt.Errorf("MEMORY_EMBED_PROVIDER=%s is not implemented in this build (use llamacpp)", c.Provider)
 }
 
 // Kind distinguishes document and query embeddings (some models use

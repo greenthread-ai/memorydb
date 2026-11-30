@@ -1,0 +1,556 @@
+{
+ "description": "Synthetic, hand-authored conversations for MemoryDB real-mode retrieval evaluation. No real personal data. Event IDs are stable; queries.json labels acceptable evidence by event ID.",
+ "base_created_at_ms": 1767225600000,
+ "namespaces": [
+  {
+   "namespace": "alice",
+   "conversations": [
+    {
+     "conversation_id": "alice-c1",
+     "turns": [
+      {
+       "id": "a1-01",
+       "role": "user",
+       "text": "Hi! I just moved to Lisbon from Toronto for a new job at a fintech startup called Quaybank."
+      },
+      {
+       "id": "a1-02",
+       "role": "assistant",
+       "text": "Congratulations on the move! Lisbon is a lovely city with a great food scene. How are you settling in so far?"
+      },
+      {
+       "id": "a1-03",
+       "role": "user",
+       "text": "Pretty well. My apartment is in Alfama, a two minute walk from the tram 28 stop."
+      },
+      {
+       "id": "a1-04",
+       "role": "assistant",
+       "text": "Alfama is charming, although the hills take some getting used to. The old yellow trams are a classic way to get around."
+      },
+      {
+       "id": "a1-05",
+       "role": "user",
+       "text": "One thing I need to sort out is food. I'm vegetarian, so I'm still figuring out where to eat around here."
+      },
+      {
+       "id": "a1-06",
+       "role": "assistant",
+       "text": "Portuguese cuisine leans heavily on meat and fish, but Lisbon has a growing number of plant-based restaurants and markets."
+      },
+      {
+       "id": "a1-07",
+       "role": "user",
+       "text": "My manager's name is Ricardo Mendes. He seems nice and very organized."
+      },
+      {
+       "id": "a1-08",
+       "role": "user",
+       "text": "Honestly I can't function without my morning espresso, the coffee here is incredible and cheap."
+      },
+      {
+       "id": "a1-09",
+       "role": "assistant",
+       "text": "A bica at a neighbourhood cafe is a Lisbon ritual. Enjoy it!"
+      }
+     ]
+    },
+    {
+     "conversation_id": "alice-c2",
+     "turns": [
+      {
+       "id": "a2-01",
+       "role": "user",
+       "text": "Big news: we adopted a beagle puppy this weekend from the shelter in Sintra!"
+      },
+      {
+       "id": "a2-02",
+       "role": "assistant",
+       "text": "How exciting! Puppies are a lot of work but so much fun. What did you name the little one?"
+      },
+      {
+       "id": "a2-03",
+       "role": "user",
+       "text": "We named him Biscuit, because of his golden brown ears."
+      },
+      {
+       "id": "a2-04",
+       "role": "user",
+       "text": "Also, can you remember something for me? My gym locker combination is 4417."
+      },
+      {
+       "id": "a2-05",
+       "role": "assistant",
+       "text": "Noted. I'll keep that in mind: the locker combination is 4417."
+      },
+      {
+       "id": "a2-06",
+       "role": "user",
+       "text": "I've started Portuguese lessons on Tuesdays and Thursdays with a private tutor named Ines."
+      },
+      {
+       "id": "a2-07",
+       "role": "assistant",
+       "text": "Twice a week is a great pace. Practising with neighbours and shopkeepers will help a lot too."
+      }
+     ]
+    },
+    {
+     "conversation_id": "alice-c3",
+     "turns": [
+      {
+       "id": "a3-01",
+       "role": "user",
+       "text": "Quick update about my diet: I started eating fish again, so I'm pescatarian now rather than strictly vegetarian."
+      },
+      {
+       "id": "a3-02",
+       "role": "assistant",
+       "text": "That opens up a lot of the local cuisine, grilled sardines and bacalhau included."
+      },
+      {
+       "id": "a3-03",
+       "role": "user",
+       "text": "My sister Maya is visiting in August. She is seriously allergic to peanuts, so restaurants need to be careful."
+      },
+      {
+       "id": "a3-04",
+       "role": "user",
+       "text": "Reminder: Biscuit has a vet appointment on July 12 for his second round of vaccines."
+      },
+      {
+       "id": "a3-05",
+       "role": "user",
+       "text": "Here is the rough plan for the long weekend trip with Maya, tell me if anything looks unrealistic. On day one we take the morning Alfa Pendular train from Santa Apolonia to Porto, which takes a bit under three hours, and check into a small guesthouse near the Ribeira waterfront. In the afternoon we want to walk across the upper deck of the Dom Luis I bridge to Vila Nova de Gaia and do a port wine cellar tour, then have dinner somewhere with a view of the river. Maya cannot eat peanuts so we will ask every restaurant in advance. On day two the plan is the Livraria Lello bookshop early in the morning before the queues get long, then the Sao Bento station to look at the blue azulejo tile panels, followed by lunch at the Bolhao market and a slow afternoon wandering through the Cedofeita neighbourhood looking at galleries and small design shops. In the evening we might catch a fado performance, although I have heard the Lisbon ones are better. On day three we will take the regional train south to Aveiro and ride a moliceiro boat through the canals, then try the ovos moles sweets that the town is famous for, and maybe visit the striped beach houses at Costa Nova if the weather is good. We would come back to Porto for the night and take the train home to Lisbon on the morning of day four. Is three days enough for all of that, and should we book the trains in advance?"
+      },
+      {
+       "id": "a3-06",
+       "role": "assistant",
+       "text": "That plan is ambitious but doable. Booking the long-distance trains a week ahead usually gets better seats; regional trains do not need reservations."
+      },
+      {
+       "id": "a3-07",
+       "role": "user",
+       "text": "Another change: I switched from espresso to green tea in the mornings, my sleep is much better now."
+      }
+     ]
+    },
+    {
+     "conversation_id": "alice-c4",
+     "turns": [
+      {
+       "id": "a4-01",
+       "role": "user",
+       "text": "Can you suggest a good podcast about urban design? I listen on my commute."
+      },
+      {
+       "id": "a4-02",
+       "role": "assistant",
+       "text": "99% Invisible is a classic, and The War on Cars is popular too."
+      },
+      {
+       "id": "a4-03",
+       "role": "user",
+       "text": "My laptop keyboard has a sticky letter E, should I clean it with compressed air?"
+      },
+      {
+       "id": "a4-04",
+       "role": "assistant",
+       "text": "Compressed air at an angle usually works; avoid liquids near the keys."
+      },
+      {
+       "id": "a4-05",
+       "role": "user",
+       "text": "What's a good houseplant for a dark north-facing room?"
+      },
+      {
+       "id": "a4-06",
+       "role": "assistant",
+       "text": "Snake plants, ZZ plants and pothos all tolerate low light well."
+      },
+      {
+       "id": "a4-07",
+       "role": "user",
+       "text": "My friend recommended a film called Aftersun, is it sad?"
+      },
+      {
+       "id": "a4-08",
+       "role": "assistant",
+       "text": "It's quietly devastating but beautiful; have tissues nearby."
+      },
+      {
+       "id": "a4-09",
+       "role": "user",
+       "text": "I need a birthday gift idea for a coworker who loves board games."
+      },
+      {
+       "id": "a4-10",
+       "role": "assistant",
+       "text": "Cascadia, Wingspan or Codenames Duet are well-loved choices."
+      },
+      {
+       "id": "a4-11",
+       "role": "user",
+       "text": "How long should I boil an egg for a jammy yolk?"
+      },
+      {
+       "id": "a4-12",
+       "role": "assistant",
+       "text": "About six and a half minutes from boiling water, then an ice bath."
+      },
+      {
+       "id": "a4-13",
+       "role": "user",
+       "text": "Is it worth getting travel insurance for a three day trip inside the country?"
+      },
+      {
+       "id": "a4-14",
+       "role": "assistant",
+       "text": "For short domestic trips it is often optional unless you have expensive bookings."
+      },
+      {
+       "id": "a4-15",
+       "role": "user",
+       "text": "The neighbours upstairs play piano every evening, it's actually lovely."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "namespace": "bob",
+   "conversations": [
+    {
+     "conversation_id": "bob-c1",
+     "turns": [
+      {
+       "id": "b1-01",
+       "role": "user",
+       "text": "I've signed up for the Berlin marathon at the end of September, my first full marathon."
+      },
+      {
+       "id": "b1-02",
+       "role": "assistant",
+       "text": "That's a fantastic goal. Berlin is flat and fast, a great choice for a first marathon."
+      },
+      {
+       "id": "b1-03",
+       "role": "user",
+       "text": "My current long run is 18 km and the training plan wants me at 32 km by mid August."
+      },
+      {
+       "id": "b1-04",
+       "role": "user",
+       "text": "I track everything with a Garmin Forerunner 265 watch and a chest strap."
+      },
+      {
+       "id": "b1-05",
+       "role": "user",
+       "text": "My left knee started hurting after Sunday's run. The physio said it's IT band syndrome and gave me stretches."
+      },
+      {
+       "id": "b1-06",
+       "role": "assistant",
+       "text": "Sorry to hear that. Foam rolling, hip strengthening and a short reduction in mileage usually help with IT band issues."
+      }
+     ]
+    },
+    {
+     "conversation_id": "bob-c2",
+     "turns": [
+      {
+       "id": "b2-01",
+       "role": "user",
+       "text": "For context, I work as a backend engineer, mostly writing Go services on top of PostgreSQL."
+      },
+      {
+       "id": "b2-02",
+       "role": "user",
+       "text": "Our team is migrating the event pipeline from Kafka to NATS this quarter, which is eating all my time."
+      },
+      {
+       "id": "b2-03",
+       "role": "assistant",
+       "text": "Migrations like that are a big lift. Running both systems in parallel for a while can reduce the risk."
+      },
+      {
+       "id": "b2-04",
+       "role": "user",
+       "text": "My daughter Lena turns 7 on May 3rd and she wants a dinosaur themed party with a volcano cake."
+      },
+      {
+       "id": "b2-05",
+       "role": "user",
+       "text": "When I fly I always pick a window seat so I can sleep against the wall."
+      },
+      {
+       "id": "b2-06",
+       "role": "assistant",
+       "text": "Window seats are great for sleeping. Do you usually fly long haul?"
+      }
+     ]
+    },
+    {
+     "conversation_id": "bob-c3",
+     "turns": [
+      {
+       "id": "b3-01",
+       "role": "user",
+       "text": "Small change: I prefer aisle seats now, because my knee gets stiff and I need to stretch my leg."
+      },
+      {
+       "id": "b3-02",
+       "role": "user",
+       "text": "Work update, we decided to postpone the NATS migration until next year after the budget review."
+      },
+      {
+       "id": "b3-03",
+       "role": "user",
+       "text": "My favorite thing to cook for dinner is mushroom risotto with fresh thyme and parmesan."
+      },
+      {
+       "id": "b3-04",
+       "role": "user",
+       "text": "My dentist is Dr. Okafor at the clinic on Elm Street, I have a cleaning booked next month."
+      },
+      {
+       "id": "b3-05",
+       "role": "assistant",
+       "text": "Thanks for the updates. Good luck with the training, the party and the dentist visit."
+      }
+     ]
+    },
+    {
+     "conversation_id": "bob-c4",
+     "turns": [
+      {
+       "id": "b4-01",
+       "role": "user",
+       "text": "What's the difference between a mutex and a semaphore, explained simply?"
+      },
+      {
+       "id": "b4-02",
+       "role": "assistant",
+       "text": "A mutex lets one holder in at a time; a semaphore allows up to N holders."
+      },
+      {
+       "id": "b4-03",
+       "role": "user",
+       "text": "Our office coffee machine broke again, everyone is grumpy."
+      },
+      {
+       "id": "b4-04",
+       "role": "assistant",
+       "text": "A shared French press can be a surprisingly good backup."
+      },
+      {
+       "id": "b4-05",
+       "role": "user",
+       "text": "Can you recommend a sci-fi novel? I liked Project Hail Mary."
+      },
+      {
+       "id": "b4-06",
+       "role": "assistant",
+       "text": "Try The Martian by the same author, or Children of Time."
+      },
+      {
+       "id": "b4-07",
+       "role": "user",
+       "text": "My car needs new winter tyres before November."
+      },
+      {
+       "id": "b4-08",
+       "role": "assistant",
+       "text": "Booking the fitting in October avoids the first-snow rush."
+      },
+      {
+       "id": "b4-09",
+       "role": "user",
+       "text": "How do I explain recursion to a seven year old?"
+      },
+      {
+       "id": "b4-10",
+       "role": "assistant",
+       "text": "Use Russian nesting dolls: each doll contains a smaller version of itself."
+      },
+      {
+       "id": "b4-11",
+       "role": "user",
+       "text": "The team offsite is in Hamburg next month, we're taking the train."
+      },
+      {
+       "id": "b4-12",
+       "role": "assistant",
+       "text": "The train from Berlin to Hamburg is quick, under two hours."
+      },
+      {
+       "id": "b4-13",
+       "role": "user",
+       "text": "I keep forgetting to water the balcony tomatoes."
+      },
+      {
+       "id": "b4-14",
+       "role": "assistant",
+       "text": "A cheap self-watering spike or a phone reminder can help."
+      },
+      {
+       "id": "b4-15",
+       "role": "user",
+       "text": "Is it bad to drink an energy drink before a long run?"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "namespace": "carol",
+   "conversations": [
+    {
+     "conversation_id": "carol-c1",
+     "turns": [
+      {
+       "id": "c1-01",
+       "role": "user",
+       "text": "I live in Toronto and I work as a nurse in the emergency department at St. Michael's Hospital."
+      },
+      {
+       "id": "c1-02",
+       "role": "user",
+       "text": "I have a grey tabby cat named Pixel who sleeps on my keyboard."
+      },
+      {
+       "id": "c1-03",
+       "role": "user",
+       "text": "Important: I'm allergic to penicillin, I get hives."
+      },
+      {
+       "id": "c1-04",
+       "role": "assistant",
+       "text": "Thank you, that's important to know. Make sure it's on your medical records."
+      },
+      {
+       "id": "c1-05",
+       "role": "user",
+       "text": "I'm planning to repaint the living room a soft sage green this summer."
+      },
+      {
+       "id": "c1-06",
+       "role": "user",
+       "text": "I've also been learning to play the cello, I have lessons on Saturday mornings."
+      }
+     ]
+    },
+    {
+     "conversation_id": "carol-c2",
+     "turns": [
+      {
+       "id": "c2-01",
+       "role": "user",
+       "text": "My night shifts are Monday through Wednesday, so I'm usually asleep until noon on those days."
+      },
+      {
+       "id": "c2-02",
+       "role": "user",
+       "text": "I'm saving up for a trip to Japan next spring, mostly to see Kyoto during cherry blossom season."
+      },
+      {
+       "id": "c2-03",
+       "role": "user",
+       "text": "My brother Daniel lives in Vancouver and works for a video game studio."
+      },
+      {
+       "id": "c2-04",
+       "role": "user",
+       "text": "Our book club is reading The Remains of the Day by Kazuo Ishiguro this month."
+      },
+      {
+       "id": "c2-05",
+       "role": "assistant",
+       "text": "That's a beautiful, quiet novel. It should make for a good discussion."
+      }
+     ]
+    },
+    {
+     "conversation_id": "carol-c3",
+     "turns": [
+      {
+       "id": "c3-01",
+       "role": "user",
+       "text": "Any tips for staying awake on the drive home after a twelve hour shift?"
+      },
+      {
+       "id": "c3-02",
+       "role": "assistant",
+       "text": "Pull over for a short nap if drowsy; caffeine and cold air only help briefly."
+      },
+      {
+       "id": "c3-03",
+       "role": "user",
+       "text": "What's a quick dinner I can meal prep for the whole week?"
+      },
+      {
+       "id": "c3-04",
+       "role": "assistant",
+       "text": "Sheet-pan chicken with vegetables, or a big pot of lentil curry, keep well."
+      },
+      {
+       "id": "c3-05",
+       "role": "user",
+       "text": "My phone screen cracked in the corner, should I replace it now?"
+      },
+      {
+       "id": "c3-06",
+       "role": "assistant",
+       "text": "If it isn't spreading, a screen protector buys time, but cracks usually grow."
+      },
+      {
+       "id": "c3-07",
+       "role": "user",
+       "text": "Can you explain what an ECG QT interval measures?"
+      },
+      {
+       "id": "c3-08",
+       "role": "assistant",
+       "text": "It measures the time from ventricular depolarization to repolarization."
+      },
+      {
+       "id": "c3-09",
+       "role": "user",
+       "text": "I want to start running but my shins hurt after a few minutes."
+      },
+      {
+       "id": "c3-10",
+       "role": "assistant",
+       "text": "Shin splints are common for beginners; build up slowly and check your shoes."
+      },
+      {
+       "id": "c3-11",
+       "role": "user",
+       "text": "What's a good gift for a friend who just had a baby?"
+      },
+      {
+       "id": "c3-12",
+       "role": "assistant",
+       "text": "Freezer meals, a night of babysitting, or a soft carrier are often appreciated."
+      },
+      {
+       "id": "c3-13",
+       "role": "user",
+       "text": "Our unit is short staffed again this weekend."
+      },
+      {
+       "id": "c3-14",
+       "role": "assistant",
+       "text": "That sounds exhausting. Make sure you get proper breaks."
+      },
+      {
+       "id": "c3-15",
+       "role": "user",
+       "text": "Should I learn Japanese phrases before visiting, or just use a translation app?"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

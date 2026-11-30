@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench-real clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -106,6 +106,13 @@ tools:
 	GOBIN=$(TOOLS) GOFLAGS= $(GO) install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
 	GOBIN=$(TOOLS) GOFLAGS= $(GO) install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
 	GOBIN=$(TOOLS) GOFLAGS= $(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+
+# Real-mode quality evaluation: needs the local embedding provider
+# (scripts/embed-server.sh start). Never silently skipped.
+BENCH_REAL_BACKENDS ?= cpu,metal
+bench-real: build/release/libmemory.a
+	@scripts/embed-server.sh status >/dev/null || { echo "bench-real: embedding provider not running; start it with scripts/embed-server.sh start" >&2; exit 1; }
+	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/real -backends $(BENCH_REAL_BACKENDS)
 
 # Regenerates proto/memory/v1/*.pb.go (committed). Needs network once for tools.
 proto: tools
