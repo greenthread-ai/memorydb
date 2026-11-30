@@ -94,8 +94,8 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 - [x] `make report` writes `docs/decision.md`. It evaluates the practical, product-signal and quality gates as fixed in the PRD, records the actual numbers and gives a GO/ITERATE/PIVOT/NO-GO verdict (UNVALIDATED if M2 data is missing). Gates are never relaxed after the fact.
 
 ### Delivery
-- [ ] The repo layout matches the PRD. Dependencies are pinned, `go.sum` and the generated protobuf files are committed, and `make doctor|build|test|test-metal|sanitize|proto|bench|bench-real|verify|report` all exist.
-- [ ] The README has a clean-checkout quickstart, env defaults and local model setup. It also states that deletion is not forensic erasure and that namespaces are not authentication.
+- [x] The repo layout matches the PRD. Dependencies are pinned, `go.sum` and the generated protobuf files are committed, and `make doctor|build|test|test-metal|sanitize|proto|bench|bench-real|verify|report` all exist.
+- [x] The README has a clean-checkout quickstart, env defaults and local model setup. It also states that deletion is not forensic erasure and that namespaces are not authentication.
 
 ## Verify
 
@@ -114,7 +114,86 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [x] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
-- [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+- [x] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+
+### Notes (updated each iteration)
+
+- **Done:**
+  - Phases 1–6.
+    - Phase 1 (873c5ab): C engine core.
+    - Phase 2 (95703fc): `cpu-neon` backend and parity suite.
+    - Phase 3 (28e8812): Go layer.
+    - Phase 4 (d26024a): Metal backend.
+    - Phase 5 (72b0251, results daad653): real-mode evaluation.
+    - Phase 6 (harness f32a1bb, results c0ec3c7).
+  - `make test`, `make sanitize`, `make tsan`, `make test-metal` and `make bench-real` all pass.
+- **Phase 6 harness (`bench/matrix`):**
+  - Targets: `make bench` (~47 min), `make bench-quick` (~30 s, sanity only) and `make bench-contention`.
+  - Datasets are cached in the git-ignored `bench/data`, with a `manifest.json` and a vector SHA-256 re-verified from the generator.
+- **Full run `bench/results/20261130T093828Z-f32a1bb`:**
+  - **Correctness and memory:**
+    - 0 errors; parity vs cpu-ref has 0 mismatches and 0 cross-namespace hits over 36 dataset×backend pairs (max score diff ≤ 2.2e-7).
+    - Native peak 1548 MiB, within the 2 GiB budget. Process peak RSS 3.1 GiB, including Go-side ingest copies.
+    - 1M×768 was skipped (3.01 GiB estimate exceeds the budget).
+  - **Native p95, cpu vs metal (single namespace):**
+
+    | dataset | cpu | metal | speedup |
+    |---|---|---|---|
+    | 4K×384 | 0.179 ms | 0.346 ms | 0.52× (CPU wins) |
+    | 16K×384 | 0.62 ms | 0.63 ms | ≈1× |
+    | 64K×384 | 2.37 ms | 1.63 ms | 1.45× |
+    | 256K×384 | 9.8 ms | 6.0 ms | 1.63× |
+    | 1M×384 | 42.3 ms | 23.2 ms | 1.82× |
+    | 64K×768 | 4.4 ms | 2.8 ms | 1.57× |
+    | 256K×768 | 17.5 ms | 10.4 ms | 1.68× |
+
+    - Batch-16 reaches 2.09× at 64K×384 and 2.01× at 256K×384.
+    - Metal time is dominated by sync (waiting for the GPU). Dispatch is about 0.01 ms, and the per-query GPU floor is about 0.2–0.25 ms.
+    - `auto`: within ±3–7% of cpu below its threshold, and 20–43% faster than cpu above it.
+  - **Service level, p95 (sequential client):**
+    - 64K×768 cached-vector: cpu 4.99 ms vs metal 3.14 ms over HTTP (−37%); gRPC 4.73 vs 2.92 ms.
+    - 64K×768 text query over HTTP (includes embedding): 15.5 vs 13.9 ms, so embedding dominates.
+    - 256K×384 HTTP: 8.97 vs 5.79 ms.
+  - **Append-to-searchable:** about 0.7 s at 64K×768 and 1.6–1.8 s at 256K×384, from the O(N) full rebuild. This is the main product weakness.
+  - **Sustained, 10 min, 4 clients, 256K×384:** cpu 110 QPS at p95 59 ms; metal 190 QPS at p95 68 ms. Throughput is 1.73×, but not at matched p95. Calls are serialized by the engine mutex, so p95 here is mostly queueing.
+  - **Cold open:** 11–13 s at 1M×384 (rebuild from SQLite).
+  - **Caveat — not a clean baseline:** the notes record that a VM (~2 GB), Chrome and Slack were running, and 7 GB of swap was already in use. Swap went from 7007 to 7746 MiB across the run, with about +1.25 GB during the first 1M build (not cleanly attributable). Sustained runs had a swap delta ≤ 0.
+  - The process footprint in "cold open" is process-global and includes Go heap that is reclaimed lazily. Use the native MiB column for engine memory.
+- **Contention case: not run.**
+  - It needs the LFM3 server on :8091. `lfm start` also manages a public URL, so ask the user before starting it.
+  - Run `make bench-contention` once it is up. It skips with a recorded reason if the server is unreachable or memory is short.
+- **Design facts to keep:**
+  - Snapshot ranges per (namespace, conversation).
+  - Metal wraps core buffers with no copy.
+  - `auto` threshold is 16384, provisional. Per the data the crossover is about 16K–64K at 384 dims and about 8K–16K at 768 dims.
+  - Use Makefile targets, not bare `go test`.
+  - The user's `CDPATH` is set, so scripts must use `CDPATH= cd --`.
+- **Phase 7 (65c2c37, 04e6c8c, 8b0a788):**
+  - `docs/gates.md` (fixed gates and evaluation rules) and `bench/report` behind `make report`, which writes `docs/decision.md` and `gates.json`.
+  - `make verify` / `make verify-ci`.
+  - `README.md`: quickstart sections verified verbatim on this machine (deterministic daemon, CLI, real-text mode); env table; error mapping; guarantees and limits.
+  - `scripts/doctor.sh` (`make doctor`): real checks including a compiled Metal device probe; exits 1 on missing requirements.
+  - Default ports moved to 127.0.0.1:7700/7701, because 8080 is taken by Docker Desktop here.
+  - `MEMORY_EMBED_PROVIDER` accepts only `none|llamacpp`.
+  - Latest `make report` (verify + sanitize + tsan all passing) gives **ITERATE (provisional)**. Practical fails only on "Metal ≥2× at a 64K+ workload" (1.46–1.82×).
+  - Qualifiers that make it provisional:
+    - dirty baseline, with swap already in use;
+    - contention not measured;
+    - 1M×768 skipped;
+    - service code changed after benchmark commit f32a1bb (config defaults only; engine `src/` and `include/` are unchanged).
+- **All phases are ticked. The only open acceptance criterion is the contention run** (Real-data eval: LFM3 as the "local model active" load).
+  - It needs LFM3 serving on 127.0.0.1:8091. `lfm start` in `~/Projects/liquidlfm3` also manages a public URL, so **ask the user before starting it**, or ask them to start it.
+  - Then run `make bench-contention` (it reuses cached datasets in `bench/data`) followed by `make report`. Results go to a new `bench/results/<run-id>/` with a `contention` section. `bench/report` currently reads contention only from the latest matrix run, so the contention run must be that latest run, or `bench/report` must be taught to merge it.
+- **Next step:** get the user's go-ahead for LFM3, then run `make bench-contention`. Make `bench/report` pick the latest full matrix run for the gates and the latest contention run for the qualifier (today "latest" would pick the contention-only run). Ideally also rerun `make bench` on a clean baseline at HEAD to clear the provisional qualifiers. That baseline needs the user to close the VM, Chrome and Slack, so ask them.
+## Progress
+
+- [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
+- [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
+- [x] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
+- [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
+- [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
+- [x] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
+- [x] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
 
 ### Notes (updated each iteration)
 
@@ -190,7 +269,7 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [x] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
-- [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+- [x] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
 
 ### Notes (updated each iteration)
 
@@ -259,7 +338,7 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [x] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
-- [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+- [x] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
 
 ### Notes (updated each iteration)
 
@@ -304,7 +383,7 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [x] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
-- [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+- [x] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
 
 ### Notes (updated each iteration)
 
