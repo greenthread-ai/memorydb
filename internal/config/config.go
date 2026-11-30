@@ -40,8 +40,8 @@ type Config struct {
 const (
 	DefaultDBPath         = "memory.db"
 	DefaultBackend        = "auto"
-	DefaultHTTPAddr       = "127.0.0.1:8080"
-	DefaultGRPCAddr       = "127.0.0.1:9090"
+	DefaultHTTPAddr       = "127.0.0.1:7700"
+	DefaultGRPCAddr       = "127.0.0.1:7701"
 	DefaultMaxNativeBytes = 2 << 30
 	DefaultMaxBodyBytes   = 8 << 20
 	DefaultRequestTimeout = 30 * time.Second
@@ -149,13 +149,13 @@ func LoadFrom(get Getenv) (*Config, error) {
 	e.Timeout = dur("MEMORY_EMBED_TIMEOUT", DefaultEmbedTimeout)
 	switch e.Provider {
 	case "none":
-	case "llamacpp", "ollama":
+	case "llamacpp":
 		if e.URL == "" || e.Model == "" || e.Dim == 0 || e.Revision == "" {
 			errs = append(errs, "MEMORY_EMBED_PROVIDER="+e.Provider+
 				" requires MEMORY_EMBED_URL, MEMORY_EMBED_MODEL, MEMORY_EMBED_DIM and MEMORY_EMBED_REVISION")
 		}
 	default:
-		errs = append(errs, "MEMORY_EMBED_PROVIDER: want none|llamacpp|ollama")
+		errs = append(errs, "MEMORY_EMBED_PROVIDER: want none|llamacpp (an Ollama adapter is not part of V0)")
 	}
 	if e.Dim > uint32(memory.MaxDim) {
 		errs = append(errs, fmt.Sprintf("MEMORY_EMBED_DIM: must be <= %d", memory.MaxDim))

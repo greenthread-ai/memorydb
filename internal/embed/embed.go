@@ -11,7 +11,7 @@ import (
 
 // Config configures the optional text embedding provider.
 type Config struct {
-	Provider  string // "none" | "llamacpp" | "ollama"
+	Provider  string // "none" | "llamacpp"
 	URL       string
 	Model     string
 	Dim       uint32

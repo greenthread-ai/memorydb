@@ -1,0 +1,187 @@
+# MemoryDB
+
+SQLite-style embedded memory for LLM agents. It keeps the raw conversation history durably and retrieves it exactly by vector, with optional local GPU (Metal) acceleration.
+
+- **Raw evidence, not summaries.** Events are stored byte-for-byte. Chunks are byte offsets into the original text. Nothing is summarized, inferred or rewritten at write time, and no LLM ever mutates memory.
+- **Embedded.** `libmemory` is a C17 library over one SQLite database (WAL, `synchronous=FULL`). A native program can append events with its own chunk vectors and search, with no daemon and no Go.
+- **Exact retrieval.** Brute-force FP32 dot product over normalized vectors, deterministic top-k (ties broken by chunk ID). The namespace filter is applied *before* scoring. Backends: scalar reference, single-threaded NEON CPU, and Metal. `auto` picks Metal only for large scans.
+- **Service.** `memoryd` serves HTTP (gorilla/mux) and gRPC on loopback. `memoryctl` is the local admin CLI.
+
+**Status: V0 research engine, not a production database.** It exists to measure whether Metal materially improves the full retrieval workload on a fanless M2 MacBook Air. Read the current answer in [`docs/decision.md`](docs/decision.md) (generated) and the fixed gates in [`docs/gates.md`](docs/gates.md). This project does not reproduce RAW-RAG: retrieval is dense-only, with no reranker.
+
+## Requirements
+
+- macOS on Apple Silicon (tested: M2, 16 GB, macOS 27) with the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is **not** needed: the Metal shader is embedded in the source and compiled at runtime.
+- Go ≥ the version in `go.mod`. `make`, `xxd`, `curl` and `shasum` ship with macOS.
+- Not required: Docker, Python, cloud credentials or an external database. After `go` has fetched modules once, build and tests need no network.
+- Optional, for real-text mode only: `brew install llama.cpp`.
+
+Other platforms build the CPU backends only (`METAL=0` is automatic off macOS). Use `make verify-ci` there.
+
+## Quickstart (clean checkout)
+
+```sh
+make doctor          # toolchains, Metal device, optional services; fails on missing requirements
+make build           # build/release/libmemory.a, bin/memoryd, bin/memoryctl
+make test            # C tests, Go vet + tests, end-to-end smoke (CPU only)
+make test-metal      # Metal hardware check + CPU/Metal parity (fails clearly without Metal)
+```
+
+### Run the daemon with precomputed vectors (deterministic mode, no model)
+
+```sh
+MEMORY_DB_PATH=/tmp/demo.db MEMORY_EMBED_DIM=4 bin/memoryd &
+
+curl -s -X POST localhost:7700/v1/events -d '{
+  "namespace": "alice",
+  "events": [{
+    "event_id": "e1", "conversation_id": "c1", "ordinal": 1, "role": "user",
+    "text": "I just moved to Lisbon", "created_at_ms": 1767225600000,
+    "chunks": [{"byte_start": 0, "byte_end": 22, "token_count": 6, "vector": [0.9, 0.1, 0, 0]}]
+  }]}'
+
+curl -s -X POST localhost:7700/v1/search -d '{"namespace":"alice","vector":{"values":[1,0,0,0]},"top_k":5}'
+curl -s -X DELETE 'localhost:7700/v1/events/e1?namespace=alice'
+curl -s localhost:7700/v1/stats
+kill %1              # SIGTERM: stop admission, drain in-flight work, close the database
+```
+
+`MEMORY_EMBED_DIM` creates the database's embedding profile on first open. Later opens reuse the stored profile, and a conflicting profile is rejected. Search hits return the raw source span (`text`), byte offsets, event and chunk IDs, score, effective backend and profile ID. Scores are cosine similarities, not probabilities.
+
+### The CLI (offline admin; refuses to run while `memoryd` holds the database)
+
+```sh
+cat > /tmp/events.jsonl <<'EOF'
+{"namespace":"bob","event":{"event_id":"b1","conversation_id":"c","ordinal":1,"role":"user","text":"Window seat please","created_at_ms":1,"chunks":[{"byte_start":0,"byte_end":18,"token_count":3,"vector":[0,1,0,0]}]}}
+EOF
+export MEMORY_DB_PATH=/tmp/demo.db
+bin/memoryctl ingest -file /tmp/events.jsonl          # atomic batches; identical replays are idempotent
+bin/memoryctl search -namespace bob -vector '[0,1,0,0]' -top-k 3
+bin/memoryctl delete -namespace bob -event-id b1
+bin/memoryctl stats
+bin/memoryctl backup -out /tmp/demo-backup.db         # consistent snapshot via the SQLite backup API
+```
+
+Each JSONL line is a `memory.v1.EventRecord` (see [`proto/memory/v1/memory.proto`](proto/memory/v1/memory.proto)).
+
+### Real text mode (local embedding model)
+
+The engine never calls a model. Text is chunked and embedded in Go, by a separately started local service, before the write transaction:
+
+```sh
+scripts/embed-server.sh start      # llama-server --embeddings on 127.0.0.1:8092 with
+                                   # nomic-embed-text-v1.5 Q8_0 (pinned HF commit, SHA-256 verified,
+                                   # downloaded once into ./models, ~140 MB)
+eval "$(scripts/embed-server.sh env)"   # MEMORY_EMBED_PROVIDER=llamacpp, URL, model, dim 768, revision
+MEMORY_DB_PATH=/tmp/text.db bin/memoryd &
+
+curl -s -X POST localhost:7700/v1/events -d '{"namespace":"n","events":[
+  {"event_id":"e1","conversation_id":"c","role":"user","text":"We adopted a beagle named Biscuit."}]}'
+curl -s -X POST localhost:7700/v1/search -d '{"namespace":"n","text":"what is my dog called","top_k":3}'
+kill %1; scripts/embed-server.sh stop
+```
+
+- **Chunking.** Chunks are at most 256 model tokens, without overlap, on word or UTF-8 boundaries. Token counts come from the model's own tokenizer through llama-server's `/tokenize`.
+- **Provider checks at startup.** The served model's SHA-256 must match `MEMORY_EMBED_REVISION`, and its dimension must match `MEMORY_EMBED_DIM`. If either doesn't, the service refuses to start.
+- **Prefixes.** The nomic task prefixes (`search_document:` / `search_query:`) are applied automatically.
+
+## Configuration (environment)
+
+| variable | default | meaning |
+|---|---|---|
+| `MEMORY_DB_PATH` | `memory.db` | SQLite database file (WAL and SHM sidecars appear next to it) |
+| `MEMORY_BACKEND` | `auto` | `auto` \| `cpu` \| `cpu-ref` \| `metal`. Explicit `metal` fails if unavailable. `auto` reports its choice and the reason in `/v1/stats` |
+| `MEMORY_AUTO_GPU_MIN_ROWS` | `16384` | `auto` uses Metal for scans of at least this many vectors, the CPU below it |
+| `MEMORY_HTTP_ADDR` | `127.0.0.1:7700` | HTTP listener. Non-loopback addresses are rejected in V0 |
+| `MEMORY_GRPC_ADDR` | `127.0.0.1:7701` | gRPC listener (`memory.v1.MemoryService`, plus gRPC health). Loopback only |
+| `MEMORY_MAX_NATIVE_BYTES` | `2147483648` | Native budget for vector snapshots and scratch. Over-budget writes are rejected before commit |
+| `MEMORY_LOG_LEVEL` | `info` | `debug` \| `info` \| `warn` \| `error`. Structured JSON on stderr. Request text and vectors are never logged |
+| `MEMORY_EMBED_PROVIDER` | `none` | `none` (precomputed vectors only) \| `llamacpp` |
+| `MEMORY_EMBED_URL` | – | Provider base URL, e.g. `http://127.0.0.1:8092` |
+| `MEMORY_EMBED_MODEL` | – | Model name, recorded in the profile |
+| `MEMORY_EMBED_DIM` | – | Vector dimension. Creates the profile on first open |
+| `MEMORY_EMBED_REVISION` | – | Pinned model revision. `sha256:<hex>` is verified against the served file |
+| `MEMORY_PROFILE_ID` | derived | Embedding profile ID (one per database) |
+| `MEMORY_EMBED_BATCH` | `32` | Max texts per embedding request |
+| `MEMORY_EMBED_TIMEOUT` | `60s` | Provider request timeout |
+| `MEMORY_BACKUP_DIR` | – | Enables the `Backup` RPC, which writes only into this directory (clients never choose paths) |
+| `MEMORY_MAX_BODY_BYTES` | `8388608` | Request body / gRPC message limit (exceeding it → 429) |
+| `MEMORY_REQUEST_TIMEOUT` | `30s` | Per-request deadline |
+| `MEMORY_MAX_INFLIGHT` | `4` | Concurrent native calls admitted |
+| `MEMORY_MAX_QUEUE` | `64` | Waiting requests beyond in-flight (excess → 429 / `RESOURCE_EXHAUSTED`) |
+| `MEMORY_DRAIN_TIMEOUT` | `15s` | Graceful-shutdown drain limit |
+
+No credentials are embedded or required.
+
+**Error mapping (HTTP / gRPC):**
+
+| condition | HTTP | gRPC |
+|---|---|---|
+| invalid input | 400 | `INVALID_ARGUMENT` |
+| conflicting replay or profile | 409 | `ALREADY_EXISTS` |
+| missing event | 404 | `NOT_FOUND` |
+| budget, body or queue limit | 429 | `RESOURCE_EXHAUSTED` |
+| backend or provider unavailable | 503 | `UNAVAILABLE` |
+| anything else | 500 | `INTERNAL` |
+
+- `/healthz` means the process is alive. `/readyz` means storage and the configured backend are usable.
+
+## Make targets
+
+| target | what it does |
+|---|---|
+| `doctor` | Checks toolchains, Metal device, disk and optional services |
+| `build` | Release static library and Go binaries |
+| `test` | CPU-only: C core and parity tests, `go vet`, Go tests, binary smoke test |
+| `test-metal` | Metal hardware check, verified GPU dispatch counters, CPU/Metal parity. Fails without Metal |
+| `sanitize` / `tsan` | All C tests under ASan+UBSan / ThreadSanitizer |
+| `verify` | `test` + `test-metal` (deterministic verification on the target) |
+| `verify-ci` | CPU-only verification for machines without Metal |
+| `proto` | Lints and regenerates `proto/memory/v1/*.pb.go` with pinned buf/protoc-gen-go/protoc-gen-go-grpc (`make tools` installs them into `tools/bin`). Generated code is committed |
+| `bench` | Full deterministic benchmark matrix (~50 min) → `bench/results/<run-id>/` |
+| `bench-quick` | 30-second sanity run of the same harness (not for decisions) |
+| `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. Needs the embedding server |
+| `bench-contention` | Benchmark subset while a local LLM on `127.0.0.1:8091` is generating |
+| `report` | Runs `verify`, `sanitize`, `tsan`, then evaluates `docs/gates.md` → `docs/decision.md` |
+
+For a meaningful benchmark, plug the machine in, close other applications, record ambient conditions with `BENCH_ARGS='-notes "..."'`, and check `make doctor` for swap in use.
+
+## Layout
+
+```
+include/memory.h           public C ABI (ownership, threading, units, status codes)
+src/core/                  engine: schema/migrations, append/delete/search, snapshot, top-k
+src/backends/cpu/          scalar reference + NEON backends
+src/backends/metal/        Metal backend (Objective-C ARC) + dot.metal shader
+third_party/sqlite/        vendored SQLite amalgamation (version + hash in VERSION)
+bindings/go/memory/        cgo binding (copies across the ABI; no retained Go pointers)
+proto/memory/v1/           protobuf API + generated Go code
+internal/{config,service,httpapi,embed,lockfile}/
+cmd/{memoryd,memoryctl}/
+tests/c/                   C tests (core, parity, Metal)
+bench/{matrix,real,report}/ benchmark harness, real-mode evaluation, gate evaluation
+bench/results/             committed benchmark results (one directory per run ID)
+fixtures/real/             synthetic, hand-authored conversations + 41 labeled queries
+docs/                      gates.md (fixed), decision.md (generated)
+scripts/                   doctor, smoke test, embedding server
+```
+
+## Guarantees and limits
+
+- **Durability.** An append batch (events, chunks and vectors) commits atomically and is acknowledged only after the search snapshot is published. If publication fails, the data stays committed, the index is marked dirty and is rebuilt before the next successful search. A search never succeeds against stale data. GPU state is never authoritative: everything is rebuilt from SQLite on open.
+- **Idempotency.** `(namespace, event_id)` is unique. An identical replay returns the original IDs; a conflicting replay fails with 409.
+- **Deletion is logical, not forensic erasure.** Deleted events, chunks and vectors are removed from the database, but the bytes may persist in backups, WAL frames, free pages and SSD blocks.
+- **Namespaces are logical isolation, not authentication.** V0 is a single-trust-domain local service bound to loopback, with no auth and no TLS. Anyone who can reach the port can read every namespace.
+- **One process per database.** `memoryd` and `memoryctl` take an exclusive lock. Multi-process writers are out of scope.
+- **V0 performance limits.** Every write republishes by rebuilding the whole snapshot, which is O(N) (≈0.7 s at 64K×768). The engine serializes calls. The CPU backend is single-threaded. See `docs/decision.md` for measured numbers.
+
+Out of scope for V0: CUDA, ANN/HNSW, quantization, custom storage formats, agent-managed facts, MCP, GUI, production auth/TLS, replication and hosting.
+
+## References
+
+- RAW-RAG: https://arxiv.org/abs/2610.30755 · https://github.com/Litmeb/RAW-RAG
+- Metal storage modes: https://developer.apple.com/documentation/metal/setting-resource-storage-modes
+- cgo pointer rules: https://pkg.go.dev/cmd/cgo
+- SQLite WAL / backup: https://sqlite.org/wal.html · https://sqlite.org/backup.html
+- Twelve-Factor: https://12factor.net/
+- gRPC Go: https://grpc.io/docs/languages/go/ · gorilla/mux: https://github.com/gorilla/mux

@@ -186,18 +186,7 @@ tsan: build/tsan/test_core
 	TSAN_OPTIONS=halt_on_error=1 ./build/tsan/test_core
 
 doctor:
-	@echo "== toolchain"
-	@$(CC) --version | head -1
-	@command -v go >/dev/null && go version || echo "go: MISSING"
-	@echo "== platform: $(UNAME_S) $$(uname -m)"
-	@if [ "$(UNAME_S)" = "Darwin" ]; then \
-	  sysctl -n machdep.cpu.brand_string; \
-	  echo "memory: $$(( $$(sysctl -n hw.memsize) / 1073741824 )) GiB"; \
-	  sw_vers -productVersion; \
-	  xcrun -f metal >/dev/null 2>&1 && echo "metal compiler: present" || echo "metal compiler: absent (runtime shader compilation will be used)"; \
-	  system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset Model|Total Number of Cores|Metal' | sed 's/^ */  /'; \
-	fi
-	@echo "== sqlite: $$(head -1 third_party/sqlite/VERSION)"
+	@./scripts/doctor.sh
 
 clean:
 	rm -rf build bin

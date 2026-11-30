@@ -47,6 +47,7 @@ func TestInvalid(t *testing.T) {
 		{"MEMORY_LOG_LEVEL": "loud"},
 		{"MEMORY_EMBED_PROVIDER": "llamacpp"},
 		{"MEMORY_EMBED_PROVIDER": "openai"},
+		{"MEMORY_EMBED_PROVIDER": "ollama", "MEMORY_EMBED_URL": "http://127.0.0.1:11434", "MEMORY_EMBED_MODEL": "m", "MEMORY_EMBED_DIM": "8", "MEMORY_EMBED_REVISION": "r"},
 		{"MEMORY_MAX_INFLIGHT": "0"},
 		{"MEMORY_REQUEST_TIMEOUT": "-1s"},
 		{"MEMORY_EMBED_DIM": "5000"},
