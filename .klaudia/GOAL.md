@@ -24,17 +24,17 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 ## Acceptance criteria
 
 ### Engine and data
-- [ ] `include/memory.h` defines a versioned opaque ABI: `mem_open/close/append/search/delete/stats/free_results/backup`. It documents ownership, threading, units and status codes. Invalid public input returns an error and never aborts.
-- [ ] The schema has `events`, `chunks` and `embeddings` tables:
+- [x] `include/memory.h` defines a versioned opaque ABI: `mem_open/close/append/search/delete/stats/free_results/backup`. It documents ownership, threading, units and status codes. Invalid public input returns an error and never aborts.
+- [x] The schema has `events`, `chunks` and `embeddings` tables:
   - exact original UTF-8 bytes are preserved
   - ordering is by ordinal
   - chunks are at most 256 tokens, stored as byte offsets, with no invalid-UTF-8 splits
   - there is one embedding profile per DB
   - mixed dimensions or profiles, NaN, Inf and zero-norm vectors are rejected
-- [ ] `(namespace, event_id)` is unique. An identical replay returns the original ID and a conflicting replay fails.
-- [ ] An event and its chunks and vectors commit atomically. Success is acknowledged only after the search snapshot is published. If publication fails, the index is marked dirty and rebuilt before any successful query.
-- [ ] Delete removes the event's chunks and vectors transactionally and invalidates the snapshot.
-- [ ] The namespace filter is applied before scoring. There is no global top-k followed by filtering. Ties break deterministically by chunk ID.
+- [x] `(namespace, event_id)` is unique. An identical replay returns the original ID and a conflicting replay fails.
+- [x] An event and its chunks and vectors commit atomically. Success is acknowledged only after the search snapshot is published. If publication fails, the index is marked dirty and rebuilt before any successful query.
+- [x] Delete removes the event's chunks and vectors transactionally and invalidates the snapshot.
+- [x] The namespace filter is applied before scoring. There is no global top-k followed by filtering. Ties break deterministically by chunk ID.
 
 ### Backends
 - [ ] The scalar reference backend and the NEON/Accelerate backend produce identical deterministic top-k.
@@ -59,7 +59,7 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 ### Correctness gate
 - [ ] `make test` (CPU-only) and `make sanitize` (ASan/UBSan) pass.
 - [ ] `make test-metal` passes on the M2 and fails clearly when no Metal hardware is present.
-- [ ] Raw bytes and search results survive restart, delete and an interrupted transaction. Concurrent read/write tests pass.
+- [x] Raw bytes and search results survive restart, delete and an interrupted transaction. Concurrent read/write tests pass.
 
 ### Real-data eval
 - [ ] Real-mode provider: the Homebrew `llama-server` (llama.cpp 0.9.0 build 12110, Metal) runs as a separately started service with `--embeddings` on `127.0.0.1:8092`. It serves a dedicated small embedding GGUF, defaulting to `nomic-embed-text-v1.5` (768d), with `bge-small-en-v1.5` (384d) as an option. The model is never the LFM3 chat model.
@@ -108,10 +108,25 @@ make bench && make bench-real && make report && test -s docs/decision.md
 
 ## Progress
 
-- [ ] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
+- [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
 - [ ] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
 - [ ] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
 - [ ] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [ ] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [ ] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
 - [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+
+### Notes (updated each iteration)
+
+- **Done (Phase 1, commit 873c5ab):**
+  - C engine in `src/core/` with the scalar backend in `src/backends/cpu/cpu_ref.c`.
+  - SQLite 3.54.1 vendored in `third_party/sqlite/`.
+  - `make build|test|sanitize|doctor` work. The C tests (`tests/c/test_core.c`, 1790 checks) pass under both `make test` and ASan/UBSan.
+- **Design facts to keep:**
+  - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. The backend `score()` writes `scores[lo,hi)`.
+  - The matrix and score buffers are page-aligned (16 KiB) and sized to whole pages, so Metal can wrap them with `newBufferWithBytesNoCopy`.
+  - The old snapshot is freed before a rebuild, so rebuilds never duplicate memory.
+  - Test hooks are compiled only in the `test` and `sanitize` variants (`MEM_ENABLE_TEST_HOOKS`).
+  - `MEM_BACKEND_CPU` currently maps to `cpu-ref` and says so in its reason string.
+- **Known limitation:** every write does a full rebuild from SQLite, which is O(N). Bulk bench ingest must use large `mem_append` batches, or an incremental in-memory merge needs adding before Phase 6.
+- **Next step:** Phase 2. Add a `cpu-neon` backend (NEON intrinsics or Accelerate `cblas_sgemv`) and map `MEM_BACKEND_CPU`/`auto` to it. Then add backend parity tests between `cpu-ref` and `cpu-neon` (score error ≤ 1e-4, tie-aware top-k), plus an optional TSan target.
