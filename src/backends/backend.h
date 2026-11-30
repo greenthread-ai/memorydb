@@ -15,11 +15,14 @@ typedef struct mem_backend_caps {
     const char *name;       /* effective backend name, e.g. "cpu-ref" */
     bool gpu;
     uint32_t max_dim;
+    char device[64];        /* hardware description, e.g. "Apple M2" */
 } mem_backend_caps;
 
 typedef struct mem_backend_timing {
-    uint64_t dispatch_ns;
-    uint64_t sync_ns;
+    uint64_t dispatch_ns;   /* encode + commit */
+    uint64_t sync_ns;       /* wait for completion */
+    uint64_t gpu_ns;        /* device-reported execution time (supplementary) */
+    uint32_t gpu_completed; /* 1 if a GPU command buffer completed */
 } mem_backend_timing;
 
 /* Immutable snapshot view handed to a backend. Both buffers are page
@@ -50,5 +53,8 @@ typedef struct mem_backend_ops {
 
 extern const mem_backend_ops mem_backend_cpu_ref_ops;
 extern const mem_backend_ops mem_backend_cpu_opt_ops;
+#ifdef MEM_HAVE_METAL
+extern const mem_backend_ops mem_backend_metal_ops;
+#endif
 
 #endif

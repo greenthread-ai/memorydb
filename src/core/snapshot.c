@@ -37,8 +37,10 @@ static void snapshot_free(mem_db *db, mem_snapshot *s) {
     if (s == NULL) {
         return;
     }
-    if (s->backend_snap != NULL) {
-        db->backend_ops->release_snapshot(db->backend_state, s->backend_snap);
+    for (uint32_t i = 0; i < db->nslots; i++) {
+        if (s->backend_snap[i] != NULL) {
+            db->slots[i].ops->release_snapshot(db->slots[i].state, s->backend_snap[i]);
+        }
     }
     mem_tfree(&db->alloc, s->matrix, s->matrix_alloc);
     mem_tfree(&db->alloc, s->scores, s->scores_alloc);
@@ -265,12 +267,15 @@ static mem_status build(mem_db *db, mem_snapshot **out, mem_error *err) {
         .rows = rows,
         .dim = dim,
     };
-    st = db->backend_ops->load_snapshot(db->backend_state, &view, &s->backend_snap, msg,
-                                        sizeof msg);
-    if (st != MEM_OK) {
-        s->backend_snap = NULL;
-        mem_set_err(err, "backend %s: load snapshot failed: %s", db->caps.name, msg);
-        goto done;
+    for (uint32_t b = 0; b < db->nslots; b++) {
+        st = db->slots[b].ops->load_snapshot(db->slots[b].state, &view, &s->backend_snap[b], msg,
+                                             sizeof msg);
+        if (st != MEM_OK) {
+            s->backend_snap[b] = NULL;
+            mem_set_err(err, "backend %s: load snapshot failed: %s", db->slots[b].caps.name,
+                        msg);
+            goto done;
+        }
     }
     db->snap_groups = ngroups;
     db->snap_string_bytes = names.len;

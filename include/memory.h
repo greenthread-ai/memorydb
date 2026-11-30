@@ -47,6 +47,10 @@ extern "C" {
 #define MEM_MAX_METADATA_BYTES (64u * 1024u)
 #define MEM_MAX_ID_BYTES 256u
 #define MEM_DEFAULT_MAX_NATIVE_BYTES (2ull * 1024ull * 1024ull * 1024ull)
+/* auto backend: searches scanning fewer eligible vectors than this use the
+ * optimized CPU backend, larger ones use Metal. Provisional default until
+ * calibrated by the M2 benchmark; override via mem_open_options. */
+#define MEM_DEFAULT_AUTO_GPU_MIN_ROWS 16384u
 
 typedef enum mem_status {
     MEM_OK = 0,
@@ -61,7 +65,8 @@ typedef enum mem_status {
 } mem_status;
 
 typedef enum mem_backend_kind {
-    MEM_BACKEND_AUTO = 0,    /* best available; may fall back, reports reason */
+    MEM_BACKEND_AUTO = 0,    /* Metal for large scans, optimized CPU otherwise or if
+                                Metal is unavailable; reports reason per call */
     MEM_BACKEND_CPU = 1,     /* optimized CPU */
     MEM_BACKEND_CPU_REF = 2, /* scalar reference */
     MEM_BACKEND_METAL = 3    /* Metal; fails clearly if unavailable */
@@ -91,6 +96,7 @@ typedef struct mem_open_options {
     bool synchronous_normal;       /* false (default) = synchronous FULL */
     const mem_profile *profile;    /* NULL = use the profile stored in the DB */
     uint32_t debug_flags;          /* test hooks; ignored unless built with them */
+    uint64_t auto_gpu_min_rows;    /* auto only; 0 = MEM_DEFAULT_AUTO_GPU_MIN_ROWS */
 } mem_open_options;
 
 /* Test hooks (only honoured when built with MEM_ENABLE_TEST_HOOKS). */
@@ -161,13 +167,14 @@ typedef struct mem_timings {
     uint64_t topk_ns;
     uint64_t hydrate_ns;      /* SQLite lookup of hit provenance */
     uint64_t rebuild_ns;      /* dirty-index rebuild performed by this call */
+    uint64_t gpu_ns;          /* device-reported GPU execution time (supplementary) */
 } mem_timings;
 
 typedef struct mem_results {
     uint32_t count;
     mem_hit *hits;            /* sorted by score desc, chunk_id asc */
     uint64_t eligible;        /* vectors scanned after filtering */
-    const char *backend;      /* effective backend name */
+    const char *backend;      /* effective backend that scored this query */
     const char *profile_id;
     mem_timings timings;
 } mem_results;
@@ -179,8 +186,9 @@ typedef struct mem_stats_out {
     uint64_t vectors;
     uint32_t dim;
     char profile_id[MEM_MAX_ID_BYTES + 1];
-    char backend[32];         /* effective backend */
-    char backend_reason[128]; /* why auto chose it */
+    char backend[32];         /* primary backend */
+    char backend_reason[192]; /* how it was selected (auto policy, fallbacks) */
+    char backend_device[64];  /* hardware the primary backend runs on */
     bool index_dirty;
     uint64_t native_bytes;
     uint64_t native_bytes_peak;
@@ -188,7 +196,9 @@ typedef struct mem_stats_out {
     uint64_t native_allocs;   /* cumulative allocation count */
     uint64_t snapshot_rebuilds;
     uint64_t searches;
-    uint64_t backend_dispatches; /* native backend scoring calls */
+    uint64_t backend_dispatches; /* native backend scoring calls (all backends) */
+    uint64_t gpu_dispatches;  /* GPU command buffers that completed successfully */
+    uint64_t cpu_dispatches;  /* CPU-backend scoring calls */
     uint64_t db_bytes;        /* main database file size (excl. WAL) */
 } mem_stats_out;
 

@@ -16,35 +16,76 @@
 
 /* ------------------------------------------------------------------ open */
 
-static mem_status select_backend(mem_db *db, mem_backend_kind kind, mem_error *err) {
-    const char *reason;
-    switch (kind) {
+static mem_status slot_init(mem_db *db, uint32_t i, const mem_backend_ops *ops, char *msg,
+                            size_t msg_len) {
+    mem_status st = ops->create(&db->slots[i].state, msg, msg_len);
+    if (st != MEM_OK) {
+        return st;
+    }
+    db->slots[i].ops = ops;
+    ops->capabilities(db->slots[i].state, &db->slots[i].caps);
+    db->nslots = i + 1;
+    return MEM_OK;
+}
+
+static mem_status select_backend(mem_db *db, const mem_open_options *opts, mem_error *err) {
+    char msg[200] = {0};
+    mem_status st;
+    switch (opts->backend) {
     case MEM_BACKEND_CPU_REF:
-        db->backend_ops = &mem_backend_cpu_ref_ops;
-        reason = "explicitly selected (cpu-ref)";
+        st = slot_init(db, 0, &mem_backend_cpu_ref_ops, msg, sizeof msg);
+        snprintf(db->backend_reason, sizeof db->backend_reason, "explicitly selected (cpu-ref)");
         break;
     case MEM_BACKEND_CPU:
-        db->backend_ops = &mem_backend_cpu_opt_ops;
-        reason = "explicitly selected (optimized cpu)";
+        st = slot_init(db, 0, &mem_backend_cpu_opt_ops, msg, sizeof msg);
+        snprintf(db->backend_reason, sizeof db->backend_reason,
+                 "explicitly selected (optimized cpu)");
         break;
     case MEM_BACKEND_METAL:
+#ifdef MEM_HAVE_METAL
+        st = slot_init(db, 0, &mem_backend_metal_ops, msg, sizeof msg);
+        if (st != MEM_OK) {
+            return mem_fail(err, MEM_ERR_UNAVAILABLE, "metal backend requested but unusable: %s",
+                            msg);
+        }
+        snprintf(db->backend_reason, sizeof db->backend_reason, "explicitly selected (metal)");
+        break;
+#else
         return mem_fail(err, MEM_ERR_UNAVAILABLE,
                         "metal backend requested but not available in this build");
-    case MEM_BACKEND_AUTO:
-        db->backend_ops = &mem_backend_cpu_opt_ops;
-        reason = "auto: metal not available in this build; using optimized cpu";
+#endif
+    case MEM_BACKEND_AUTO: {
+        uint64_t min_rows =
+            opts->auto_gpu_min_rows ? opts->auto_gpu_min_rows : MEM_DEFAULT_AUTO_GPU_MIN_ROWS;
+#ifdef MEM_HAVE_METAL
+        st = slot_init(db, 0, &mem_backend_metal_ops, msg, sizeof msg);
+        if (st == MEM_OK) {
+            st = slot_init(db, 1, &mem_backend_cpu_opt_ops, msg, sizeof msg);
+            db->auto_gpu_min_rows = min_rows;
+            snprintf(db->backend_reason, sizeof db->backend_reason,
+                     "auto: metal for scans >= %llu vectors, %s below",
+                     (unsigned long long)min_rows, db->slots[1].caps.name);
+            break;
+        }
+        char why[200];
+        snprintf(why, sizeof why, "%s", msg);
+        st = slot_init(db, 0, &mem_backend_cpu_opt_ops, msg, sizeof msg);
+        snprintf(db->backend_reason, sizeof db->backend_reason,
+                 "auto: metal unavailable (%.120s); using optimized cpu", why);
+#else
+        (void)min_rows;
+        st = slot_init(db, 0, &mem_backend_cpu_opt_ops, msg, sizeof msg);
+        snprintf(db->backend_reason, sizeof db->backend_reason,
+                 "auto: metal not available in this build; using optimized cpu");
+#endif
         break;
-    default:
-        return mem_fail(err, MEM_ERR_INVALID, "unknown backend kind %d", (int)kind);
     }
-    char msg[200] = {0};
-    mem_status st = db->backend_ops->create(&db->backend_state, msg, sizeof msg);
+    default:
+        return mem_fail(err, MEM_ERR_INVALID, "unknown backend kind %d", (int)opts->backend);
+    }
     if (st != MEM_OK) {
-        db->backend_ops = NULL;
         return mem_fail(err, st, "backend init failed: %s", msg);
     }
-    db->backend_ops->capabilities(db->backend_state, &db->caps);
-    snprintf(db->backend_reason, sizeof db->backend_reason, "%s", reason);
     return MEM_OK;
 }
 
@@ -78,7 +119,7 @@ mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) 
     db->debug_flags = opts->debug_flags;
     db->dirty = true;
 
-    mem_status st = select_backend(db, opts->backend, err);
+    mem_status st = select_backend(db, opts, err);
     if (st == MEM_OK) {
         st = mem_schema_open(db, opts, err);
     }
@@ -102,8 +143,8 @@ void mem_close(mem_db *db) {
         return;
     }
     mem_snapshot_drop(db);
-    if (db->backend_ops != NULL) {
-        db->backend_ops->destroy(db->backend_state);
+    for (uint32_t i = 0; i < db->nslots; i++) {
+        db->slots[i].ops->destroy(db->slots[i].state);
     }
     sqlite3_finalize(db->st_hydrate);
     sqlite3_close_v2(db->sql);
@@ -547,11 +588,11 @@ typedef struct hit_row {
     size_t span_len;
 } hit_row;
 
-static mem_status hydrate(mem_db *db, const mem_topk_item *items, uint32_t n,
-                          mem_results **out, mem_error *err) {
+static mem_status hydrate(mem_db *db, const char *backend, const mem_topk_item *items,
+                          uint32_t n, mem_results **out, mem_error *err) {
     /* Pass A: compute size. Pass B: copy. Statement re-stepped per hit. */
     size_t total = sizeof(mem_results) + (size_t)n * sizeof(mem_hit);
-    size_t backend_len = strlen(db->caps.name) + 1, prof_len = strlen(db->profile.id) + 1;
+    size_t backend_len = strlen(backend) + 1, prof_len = strlen(db->profile.id) + 1;
     total += backend_len + prof_len;
     for (int pass = 0; pass < 2; pass++) {
         mem_results *r = NULL;
@@ -564,7 +605,7 @@ static mem_status hydrate(mem_db *db, const mem_topk_item *items, uint32_t n,
             r->hits = (mem_hit *)(r + 1);
             r->count = n;
             cursor = (char *)(r->hits + n);
-            memcpy(cursor, db->caps.name, backend_len);
+            memcpy(cursor, backend, backend_len);
             r->backend = cursor;
             cursor += backend_len;
             memcpy(cursor, db->profile.id, prof_len);
@@ -663,17 +704,27 @@ static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_r
     }
     mem_topk_item items[MEM_MAX_TOP_K];
     uint32_t n = 0;
+    uint32_t slot = 0;
+    if (db->nslots > 1 && hi - lo < db->auto_gpu_min_rows) {
+        slot = 1;
+    }
+    const struct mem_backend_slot *b = &db->slots[slot];
     if (hi > lo) {
         uint64_t s0 = mem_now_ns();
         mem_backend_timing bt = {0};
         char msg[200] = {0};
-        mem_status st =
-            db->backend_ops->score(db->backend_state, s->backend_snap, q, lo, hi, &bt, msg,
-                                   sizeof msg);
+        mem_status st = b->ops->score(b->state, s->backend_snap[slot], q, lo, hi, &bt, msg,
+                                      sizeof msg);
         db->dispatches++;
         if (st != MEM_OK) {
-            return mem_fail(err, st, "backend %s: score failed: %s", db->caps.name, msg);
+            return mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, msg);
         }
+        if (bt.gpu_completed) {
+            db->gpu_dispatches++;
+        } else if (!b->caps.gpu) {
+            db->cpu_dispatches++;
+        }
+        tm.gpu_ns = bt.gpu_ns;
         uint64_t s1 = mem_now_ns();
         n = mem_topk(s->scores, s->chunk_ids, lo, hi, req->top_k, items);
         uint64_t s2 = mem_now_ns();
@@ -683,7 +734,7 @@ static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_r
         tm.topk_ns = s2 - s1;
     }
     uint64_t h0 = mem_now_ns();
-    mem_status st = hydrate(db, items, n, out, err);
+    mem_status st = hydrate(db, b->caps.name, items, n, out, err);
     if (st != MEM_OK) {
         return st;
     }
@@ -834,11 +885,15 @@ mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err) {
             .snapshot_rebuilds = db->rebuilds,
             .searches = db->searches,
             .backend_dispatches = db->dispatches,
+            .gpu_dispatches = db->gpu_dispatches,
+            .cpu_dispatches = db->cpu_dispatches,
             .db_bytes = (uint64_t)(pages * psize),
         };
         snprintf(out->profile_id, sizeof out->profile_id, "%s",
                  db->profile.present ? db->profile.id : "");
-        snprintf(out->backend, sizeof out->backend, "%s", db->caps.name);
+        snprintf(out->backend, sizeof out->backend, "%s", db->slots[0].caps.name);
+        snprintf(out->backend_device, sizeof out->backend_device, "%s",
+                 db->slots[0].caps.device);
         snprintf(out->backend_reason, sizeof out->backend_reason, "%s", db->backend_reason);
     }
     pthread_mutex_unlock(&db->mu);

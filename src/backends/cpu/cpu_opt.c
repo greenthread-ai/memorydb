@@ -33,7 +33,7 @@ static void cpu_opt_destroy(void *state) { (void)state; }
 
 static void cpu_opt_capabilities(void *state, mem_backend_caps *out) {
     (void)state;
-    *out = (mem_backend_caps){.name = CPU_OPT_NAME, .gpu = false, .max_dim = MEM_MAX_DIM};
+    *out = (mem_backend_caps){.name = CPU_OPT_NAME, .gpu = false, .max_dim = MEM_MAX_DIM, .device = "cpu"};
 }
 
 static mem_status cpu_opt_load(void *state, const mem_snapshot_view *view, void **snap,
@@ -93,8 +93,7 @@ static mem_status cpu_opt_score(void *state, void *snap, const float *query, uin
     for (uint64_t i = lo; i < hi; i++, row += dim) {
         s->scores[i] = dot(row, query, dim);
     }
-    timing->dispatch_ns = 0;
-    timing->sync_ns = 0;
+    *timing = (mem_backend_timing){0};
     return MEM_OK;
 }
 

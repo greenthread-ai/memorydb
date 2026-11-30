@@ -209,7 +209,10 @@ static void parity_case(uint32_t dim, uint32_t events, mem_backend_kind kind, co
         mem_results *c = run(cand, ns, conv, q, dim, k);
         CHECK(r != NULL && c != NULL);
         if (r && c) {
-            CHECK(strcmp(c->backend, st.backend) == 0);
+            /* auto may route small scans to the optimized CPU backend. */
+            CHECK(strcmp(c->backend, st.backend) == 0 ||
+                  (kind == MEM_BACKEND_AUTO && strncmp(c->backend, "cpu-", 4) == 0 &&
+                   strcmp(c->backend, "cpu-ref") != 0));
             compare(r, c, k, ns, conv);
             ref_ns += r->timings.score_ns;
             cand_ns += c->timings.score_ns;

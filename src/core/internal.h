@@ -82,7 +82,7 @@ typedef struct mem_snapshot {
     size_t conv_alloc;
     char *strings;
     size_t strings_alloc;
-    void *backend_snap;
+    void *backend_snap[2]; /* per backend slot */
     size_t total_bytes; /* tracked bytes owned by this snapshot */
 } mem_snapshot;
 
@@ -104,10 +104,16 @@ struct mem_db {
     mem_profile_owned profile;
     mem_allocator alloc;
 
-    const mem_backend_ops *backend_ops;
-    void *backend_state;
-    mem_backend_caps caps;
-    char backend_reason[128];
+    /* slot 0: primary backend; slot 1: optimized CPU used by auto for small
+     * scans when slot 0 is a GPU backend. */
+    struct mem_backend_slot {
+        const mem_backend_ops *ops;
+        void *state;
+        mem_backend_caps caps;
+    } slots[2];
+    uint32_t nslots;
+    uint64_t auto_gpu_min_rows; /* 0 = never route to slot 1 */
+    char backend_reason[192];
 
     mem_snapshot *snap; /* NULL when dirty */
     bool dirty;
@@ -118,6 +124,8 @@ struct mem_db {
     uint64_t rebuilds;
     uint64_t searches;
     uint64_t dispatches;
+    uint64_t gpu_dispatches;
+    uint64_t cpu_dispatches;
 };
 
 mem_status mem_schema_open(mem_db *db, const mem_open_options *opts, mem_error *err);

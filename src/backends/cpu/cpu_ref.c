@@ -21,7 +21,7 @@ static void cpu_ref_destroy(void *state) { (void)state; }
 
 static void cpu_ref_capabilities(void *state, mem_backend_caps *out) {
     (void)state;
-    *out = (mem_backend_caps){.name = "cpu-ref", .gpu = false, .max_dim = MEM_MAX_DIM};
+    *out = (mem_backend_caps){.name = "cpu-ref", .gpu = false, .max_dim = MEM_MAX_DIM, .device = "cpu"};
 }
 
 static mem_status cpu_ref_load(void *state, const mem_snapshot_view *view, void **snap,
@@ -65,8 +65,7 @@ static mem_status cpu_ref_score(void *state, void *snap, const float *query, uin
         }
         s->scores[i] = acc;
     }
-    timing->dispatch_ns = 0;
-    timing->sync_ns = 0;
+    *timing = (mem_backend_timing){0};
     return MEM_OK;
 }
 

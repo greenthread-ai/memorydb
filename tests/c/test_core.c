@@ -184,10 +184,19 @@ static void test_open_and_pragmas(void) {
     other.revision = "2";
     CHECK_ST(mem_open(&o, &db, &err), MEM_ERR_CONFLICT);
 
-    /* Explicit metal fails clearly; auto falls back and reports why. */
+    /* Explicit metal either works for real or fails clearly (never a silent
+     * CPU fallback); auto reports how it chose. */
     o.profile = NULL;
     o.backend = MEM_BACKEND_METAL;
-    CHECK_ST(mem_open(&o, &db, &err), MEM_ERR_UNAVAILABLE);
+    mem_status mst = mem_open(&o, &db, &err);
+    CHECK(mst == MEM_OK || mst == MEM_ERR_UNAVAILABLE);
+    if (mst == MEM_OK) {
+        CHECK_ST(mem_stats(db, &s, &err), MEM_OK);
+        CHECK(strcmp(s.backend, "metal") == 0 && s.backend_device[0] != '\0');
+        mem_close(db);
+    } else {
+        CHECK(strstr(err.message, "metal") != NULL);
+    }
     o.backend = MEM_BACKEND_AUTO;
     CHECK_ST(mem_open(&o, &db, &err), MEM_OK);
     CHECK_ST(mem_stats(db, &s, &err), MEM_OK);

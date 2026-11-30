@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test sanitize tsan clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -29,16 +29,39 @@ LDS_tsan     := -fsanitize=thread
 
 LIBS := -lpthread -lm
 
+# Metal backend: on by default on macOS; METAL=0 builds CPU-only.
+ifeq ($(UNAME_S),Darwin)
+METAL ?= 1
+else
+METAL := 0
+endif
+ifeq ($(METAL),1)
+CORE_SRCS += src/backends/metal/metal_backend.m
+DEFS      += -DMEM_HAVE_METAL
+LIBS      += -framework Metal -framework Foundation
+endif
+GEN_DIR := build/gen
+INCS    += -I$(GEN_DIR)
+
+# Shader source embedded at build time; compiled at runtime by Metal.
+$(GEN_DIR)/dot_metal_src.h: src/backends/metal/dot.metal
+	@mkdir -p $(GEN_DIR)
+	xxd -i -n mem_dot_metal $< | sed 's/^unsigned/static const unsigned/' > $@
+
 define VARIANT
 build/$(1)/obj/%.o: %.c include/memory.h src/core/internal.h src/backends/backend.h
 	@mkdir -p $$(dir $$@)
-	$$(CC) $$(CSTD) $$(WARN) $$(INCS) $$(OPT_$(1)) -c $$< -o $$@
+	$$(CC) $$(CSTD) $$(WARN) $$(INCS) $$(DEFS) $$(OPT_$(1)) -c $$< -o $$@
+
+build/$(1)/obj/%.o: %.m include/memory.h src/backends/backend.h $(GEN_DIR)/dot_metal_src.h
+	@mkdir -p $$(dir $$@)
+	$$(CC) -fobjc-arc $$(WARN) $$(INCS) $$(DEFS) $$(OPT_$(1)) -c $$< -o $$@
 
 build/$(1)/obj/third_party/sqlite/sqlite3.o: third_party/sqlite/sqlite3.c
 	@mkdir -p $$(dir $$@)
 	$$(CC) $$(OPT_$(1)) $$(SQLITE_DEFS) -w -c $$< -o $$@
 
-build/$(1)/libmemory.a: $$(patsubst %.c,build/$(1)/obj/%.o,$$(CORE_SRCS)) build/$(1)/obj/third_party/sqlite/sqlite3.o
+build/$(1)/libmemory.a: $$(patsubst %.m,build/$(1)/obj/%.o,$$(patsubst %.c,build/$(1)/obj/%.o,$$(CORE_SRCS))) build/$(1)/obj/third_party/sqlite/sqlite3.o
 	@rm -f $$@
 	$$(AR) rcs $$@ $$^
 
@@ -55,7 +78,7 @@ TESTS := test_core test_parity
 
 .SECONDARY:
 
-.PHONY: all build test sanitize tsan doctor clean
+.PHONY: all build test test-metal sanitize tsan doctor clean
 
 all: build
 
@@ -65,12 +88,25 @@ test: $(addprefix build/test/,$(TESTS))
 	./build/test/test_core
 	./build/test/test_parity
 
+# Requires Metal hardware; fails clearly (never silently passes) without it.
+test-metal: build/test/test_metal build/test/test_parity
+ifneq ($(METAL),1)
+	@echo "test-metal: this build has no Metal backend (METAL=$(METAL)); failing" >&2; exit 1
+endif
+	./build/test/test_metal
+	MEM_TEST_BACKENDS=metal,auto ./build/test/test_parity
+
 # ASan + UBSan over all C tests (supported configuration for "no sanitizer errors").
 sanitize: $(addprefix build/sanitize/,$(TESTS))
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
 	  ./build/sanitize/test_core
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
 	  ./build/sanitize/test_parity
+ifeq ($(METAL),1)
+	$(MAKE) build/sanitize/test_metal
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
+	  ./build/sanitize/test_metal
+endif
 
 # ThreadSanitizer over the core tests (includes the concurrency test).
 tsan: build/tsan/test_core
