@@ -37,7 +37,7 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 - [x] The namespace filter is applied before scoring. There is no global top-k followed by filtering. Ties break deterministically by chunk ID.
 
 ### Backends
-- [ ] The scalar reference backend and the NEON/Accelerate backend produce identical deterministic top-k.
+- [x] The scalar reference backend and the NEON/Accelerate backend produce identical deterministic top-k.
 - [ ] The Metal backend:
   - uses shared MTLBuffers, a persistent queue and pipeline, and a resident snapshot
   - does not copy the matrix per query
@@ -57,7 +57,7 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 - [ ] `memoryd` drains on SIGTERM.
 
 ### Correctness gate
-- [ ] `make test` (CPU-only) and `make sanitize` (ASan/UBSan) pass.
+- [x] `make test` (CPU-only) and `make sanitize` (ASan/UBSan) pass.
 - [ ] `make test-metal` passes on the M2 and fails clearly when no Metal hardware is present.
 - [x] Raw bytes and search results survive restart, delete and an interrupted transaction. Concurrent read/write tests pass.
 
@@ -109,7 +109,7 @@ make bench && make bench-real && make report && test -s docs/decision.md
 ## Progress
 
 - [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
-- [ ] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
+- [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
 - [ ] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
 - [ ] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [ ] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
@@ -118,15 +118,24 @@ make bench && make bench-real && make report && test -s docs/decision.md
 
 ### Notes (updated each iteration)
 
-- **Done (Phase 1, commit 873c5ab):**
-  - C engine in `src/core/` with the scalar backend in `src/backends/cpu/cpu_ref.c`.
-  - SQLite 3.54.1 vendored in `third_party/sqlite/`.
-  - `make build|test|sanitize|doctor` work. The C tests (`tests/c/test_core.c`, 1790 checks) pass under both `make test` and ASan/UBSan.
+- **Done:**
+  - Phase 1 (873c5ab): C engine core, SQLite 3.54.1 vendored, `make build|test|sanitize|doctor`.
+  - Phase 2 (95703fc): the `cpu-neon` backend (`src/backends/cpu/cpu_opt.c`). `MEM_BACKEND_CPU` and `auto` now map to it.
+  - `tests/c/test_parity.c` compares `cpu-ref` against the backends listed in `MEM_TEST_BACKENDS` (default `cpu`; Phase 4 adds `metal`).
+  - All C tests pass under `make test`, `make sanitize` (ASan/UBSan) and `make tsan`.
+  - Measured parity: max score error 2.4e-7, 280 tie-only reorders, no separated mismatches.
+  - Informational timing: at 768 dims `cpu-neon` takes about 63 ns/vector versus 870 ns for `cpu-ref` (single thread).
 - **Design facts to keep:**
   - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. The backend `score()` writes `scores[lo,hi)`.
   - The matrix and score buffers are page-aligned (16 KiB) and sized to whole pages, so Metal can wrap them with `newBufferWithBytesNoCopy`.
   - The old snapshot is freed before a rebuild, so rebuilds never duplicate memory.
-  - Test hooks are compiled only in the `test` and `sanitize` variants (`MEM_ENABLE_TEST_HOOKS`).
-  - `MEM_BACKEND_CPU` currently maps to `cpu-ref` and says so in its reason string.
+  - Test hooks are compiled only in the `test`, `sanitize` and `tsan` variants (`MEM_ENABLE_TEST_HOOKS`).
+  - The optimized CPU backend is single-threaded. Whether to add a multi-threaded CPU variant as a fairer baseline against the GPU is open; decide before Phase 6 and label it in reports.
 - **Known limitation:** every write does a full rebuild from SQLite, which is O(N). Bulk bench ingest must use large `mem_append` batches, or an incremental in-memory merge needs adding before Phase 6.
-- **Next step:** Phase 2. Add a `cpu-neon` backend (NEON intrinsics or Accelerate `cblas_sgemv`) and map `MEM_BACKEND_CPU`/`auto` to it. Then add backend parity tests between `cpu-ref` and `cpu-neon` (score error ≤ 1e-4, tie-aware top-k), plus an optional TSan target.
+- **Next step:** Phase 3, the Go layer:
+  - `bindings/go` (cgo wrapper that copies across the ABI and links `build/release/libmemory.a`)
+  - `proto/memory/v1` plus generated code
+  - `internal/{config,service,httpapi}`
+  - `cmd/memoryd` (gorilla/mux + gRPC on loopback, graceful drain) and `cmd/memoryctl`
+  - Go tests for error mapping and the HTTP/gRPC endpoints.
+  - Phase 4 (Metal) could go first if Go tooling or deps are a blocker.
