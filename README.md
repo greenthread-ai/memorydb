@@ -141,7 +141,7 @@ No credentials are embedded or required.
 | `bench` | Full deterministic benchmark matrix (~50 min) → `bench/results/<run-id>/` |
 | `bench-quick` | 30-second sanity run of the same harness (not for decisions) |
 | `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. Needs the embedding server |
-| `bench-contention` | Benchmark subset while a local LLM on `127.0.0.1:8091` is generating |
+| `bench-contention` | Benchmark subset measured idle and then while a local LLM generates. `scripts/contention-llm.sh start` serves LFM3 from `~/Projects/liquidlfm3` on loopback `:8091` |
 | `report` | Runs `verify`, `sanitize`, `tsan`, then evaluates `docs/gates.md` → `docs/decision.md` |
 
 For a meaningful benchmark, plug the machine in, close other applications, record ambient conditions with `BENCH_ARGS='-notes "..."'`, and check `make doctor` for swap in use.
