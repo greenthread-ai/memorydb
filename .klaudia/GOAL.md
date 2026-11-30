@@ -71,7 +71,7 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
   - task prefixes (`search_document:` / `search_query:`) are applied as the model card requires
   - token counts for 256-token chunking come from the server's `/tokenize` endpoint, which is the model's own tokenizer
   - if `/tokenize` is unavailable, real mode halts; word counts are never used
-  - an Ollama `/api/embed` adapter is optional
+  - an Ollama `/api/embed` adapter (`MEMORY_EMBED_PROVIDER=ollama`) uses a pinned Go WordPiece tokenizer (`internal/embed/wordpiece`), validated against both runtimes
 - [x] The contention run (bench case `contention`) uses the LFM3-Omni-2B model from `~/Projects/liquidlfm3` on `127.0.0.1:8091` as the "local model active" load. The model's memory use is noted, and the case is skipped with a reason if it would cause swapping. (Implementation note: `scripts/contention-llm.sh` serves the model with llama-server bound to loopback, instead of `lfm start`. `lfm`'s proxy on :8091 fronts a public URL and logs prompts, and its upstream defaults to :8092, the embedding server's port.)
 - [x] A checked-in synthetic conversation fixture has at least 30 labeled queries covering exact terms, paraphrase, multi-turn, changed preference, negative and namespace cases.
 - [x] `make bench-real` reports Recall@5, Recall@10, MRR and per-query results for CPU and Metal using identical embeddings.
@@ -106,6 +106,105 @@ scripts/embed-server.sh start && curl -sf 127.0.0.1:8092/health && \
 make bench && make bench-real && make report && test -s docs/decision.md
 ```
 
+## Progress
+
+- [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
+- [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
+- [x] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
+- [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
+- [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
+- [x] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
+- [x] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+
+### Notes (updated each iteration)
+
+- **Done:**
+  - Phases 1–6.
+    - Phase 1 (873c5ab): C engine core.
+    - Phase 2 (95703fc): `cpu-neon` backend and parity suite.
+    - Phase 3 (28e8812): Go layer.
+    - Phase 4 (d26024a): Metal backend.
+    - Phase 5 (72b0251, results daad653): real-mode evaluation.
+    - Phase 6 (harness f32a1bb, results c0ec3c7).
+  - `make test`, `make sanitize`, `make tsan`, `make test-metal` and `make bench-real` all pass.
+- **Phase 6 harness (`bench/matrix`):**
+  - Targets: `make bench` (~47 min), `make bench-quick` (~30 s, sanity only) and `make bench-contention`.
+  - Datasets are cached in the git-ignored `bench/data`, with a `manifest.json` and a vector SHA-256 re-verified from the generator.
+- **Full run `bench/results/20261130T093828Z-f32a1bb`:**
+  - **Correctness and memory:**
+    - 0 errors; parity vs cpu-ref has 0 mismatches and 0 cross-namespace hits over 36 dataset×backend pairs (max score diff ≤ 2.2e-7).
+    - Native peak 1548 MiB, within the 2 GiB budget. Process peak RSS 3.1 GiB, including Go-side ingest copies.
+    - 1M×768 was skipped (3.01 GiB estimate exceeds the budget).
+  - **Native p95, cpu vs metal (single namespace):**
+
+    | dataset | cpu | metal | speedup |
+    |---|---|---|---|
+    | 4K×384 | 0.179 ms | 0.346 ms | 0.52× (CPU wins) |
+    | 16K×384 | 0.62 ms | 0.63 ms | ≈1× |
+    | 64K×384 | 2.37 ms | 1.63 ms | 1.45× |
+    | 256K×384 | 9.8 ms | 6.0 ms | 1.63× |
+    | 1M×384 | 42.3 ms | 23.2 ms | 1.82× |
+    | 64K×768 | 4.4 ms | 2.8 ms | 1.57× |
+    | 256K×768 | 17.5 ms | 10.4 ms | 1.68× |
+
+    - Batch-16 reaches 2.09× at 64K×384 and 2.01× at 256K×384.
+    - Metal time is dominated by sync (waiting for the GPU). Dispatch is about 0.01 ms, and the per-query GPU floor is about 0.2–0.25 ms.
+    - `auto`: within ±3–7% of cpu below its threshold, and 20–43% faster than cpu above it.
+  - **Service level, p95 (sequential client):**
+    - 64K×768 cached-vector: cpu 4.99 ms vs metal 3.14 ms over HTTP (−37%); gRPC 4.73 vs 2.92 ms.
+    - 64K×768 text query over HTTP (includes embedding): 15.5 vs 13.9 ms, so embedding dominates.
+    - 256K×384 HTTP: 8.97 vs 5.79 ms.
+  - **Append-to-searchable:** about 0.7 s at 64K×768 and 1.6–1.8 s at 256K×384, from the O(N) full rebuild. This is the main product weakness.
+  - **Sustained, 10 min, 4 clients, 256K×384:** cpu 110 QPS at p95 59 ms; metal 190 QPS at p95 68 ms. Throughput is 1.73×, but not at matched p95. Calls are serialized by the engine mutex, so p95 here is mostly queueing.
+  - **Cold open:** 11–13 s at 1M×384 (rebuild from SQLite).
+  - **Caveat — not a clean baseline:** the notes record that a VM (~2 GB), Chrome and Slack were running, and 7 GB of swap was already in use. Swap went from 7007 to 7746 MiB across the run, with about +1.25 GB during the first 1M build (not cleanly attributable). Sustained runs had a swap delta ≤ 0.
+  - The process footprint in "cold open" is process-global and includes Go heap that is reclaimed lazily. Use the native MiB column for engine memory.
+- **Contention case: not run.**
+  - It needs the LFM3 server on :8091. `lfm start` also manages a public URL, so ask the user before starting it.
+  - Run `make bench-contention` once it is up. It skips with a recorded reason if the server is unreachable or memory is short.
+- **Design facts to keep:**
+  - Snapshot ranges per (namespace, conversation).
+  - Metal wraps core buffers with no copy.
+  - `auto` threshold is 16384, provisional. Per the data the crossover is about 16K–64K at 384 dims and about 8K–16K at 768 dims.
+  - Use Makefile targets, not bare `go test`.
+  - The user's `CDPATH` is set, so scripts must use `CDPATH= cd --`.
+- **Phase 7 (65c2c37, 04e6c8c, 8b0a788):**
+  - `docs/gates.md` (fixed gates and evaluation rules) and `bench/report` behind `make report`, which writes `docs/decision.md` and `gates.json`.
+  - `make verify` / `make verify-ci`.
+  - `README.md`: quickstart sections verified verbatim on this machine (deterministic daemon, CLI, real-text mode); env table; error mapping; guarantees and limits.
+  - `scripts/doctor.sh` (`make doctor`): real checks including a compiled Metal device probe; exits 1 on missing requirements.
+  - Default ports moved to 127.0.0.1:7700/7701, because 8080 is taken by Docker Desktop here.
+  - `MEMORY_EMBED_PROVIDER` accepts only `none|llamacpp`.
+  - Latest `make report` (verify + sanitize + tsan all passing) gives **ITERATE (provisional)**. Practical fails only on "Metal ≥2× at a 64K+ workload" (1.46–1.82×).
+  - Qualifiers that make it provisional:
+    - dirty baseline, with swap already in use;
+    - contention not measured;
+    - 1M×768 skipped;
+    - service code changed after benchmark commit f32a1bb (config defaults only; engine `src/` and `include/` are unchanged).
+- **Contention (d3abe1f, results 20261130T103638Z-d3abe1f):**
+  - LFM3 generated continuously on loopback :8091 (RSS 1.9 GiB, 22 completions, 0 errors, swap delta 0).
+  - p95 roughly doubled under contention: 64K×768 cpu 4.46→8.82 ms, metal 2.81→5.78 ms; 256K×384 cpu 8.55→17.76 ms, metal 5.52→16.65 ms. Metal's edge mostly vanishes at 256K while the LLM shares the GPU.
+  - `bench/report` now picks the latest full matrix run for the gates and the latest measured contention run separately. `docs/decision.md` has a contention section.
+- **Final state (after the user closed Chrome/Slack/VM and approved lfm + Ollama):**
+  - **Ollama provider (ea4ffd7):** `brew install ollama` (approved host change), `ollama serve` on loopback, `nomic-embed-text` pulled. The adapter uses `/api/embed` with `truncate=false` and a digest check.
+  - **Pinned Go WordPiece tokenizer:** exact IDs vs llama.cpp and exact counts vs Ollama on 411 texts. It follows the runtimes where they deviate from the HF reference (all combining marks stripped, no 100-char word limit).
+  - **Full Verify block passed** at 0e663e0/24e47e6: doctor, build, test, sanitize, test-metal, verify, embed server, `make bench`, `make bench-real` for both providers, and `make report` (which re-runs verify + sanitize + tsan).
+  - **Matrix `20261130T111610Z-0e663e0`** (cleaner machine, 0 errors, swap flat):
+    - Metal at 64K+ batch 1 is 1.41–1.77×.
+    - Batch-16 at 64K×384 is now 1.35×, versus 2.09× in the dirty run. That confirms gates rule 3: a 13-sample p95 is noise.
+    - Sustained: cpu 113 vs metal 192 QPS at p95 59 vs 68 ms.
+  - **Real mode:** llama.cpp and Ollama both give Recall@1 0.909, Recall@10 1.000, MRR 0.944, identical on CPU and Metal.
+  - **Contention via `lfm` itself** (`LFM_UPSTREAM_PORT=8093 lfm start`, key from `.api-keys` read at runtime and verified absent from results):
+    - 17 completions, 0 errors, swap delta 0.
+    - p95 roughly doubles; at 256K×384 Metal's advantage mostly disappears (5.3→16.2 ms vs cpu 9.0→17.2 ms).
+    - The reported LLM RSS (224 MiB) likely excludes GPU-resident weights.
+  - **`docs/decision.md`: ITERATE (provisional).**
+    - Correctness, product signal, quality and Metal-on-M2 pass.
+    - Practical fails only on Metal ≥2× (best 1.76×).
+    - Remaining qualifiers: 4.6 GiB swap already in use; 1M×768 skipped by budget, which the spec allows.
+  - Ollama and embedding servers stopped after the evaluation. Ollama stays installed.
+- **All acceptance criteria are ticked and verification passes.**
+- **Next step (beyond V0):** the single optimization cycle the gates allow. In order: a native batched Metal kernel, lower-latency completion, then incremental snapshot publication. Rerun `make bench` and `make report` afterwards.
 ## Progress
 
 - [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
