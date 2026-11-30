@@ -38,16 +38,16 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 
 ### Backends
 - [x] The scalar reference backend and the NEON/Accelerate backend produce identical deterministic top-k.
-- [ ] The Metal backend:
+- [x] The Metal backend:
   - uses shared MTLBuffers, a persistent queue and pipeline, and a resident snapshot
   - does not copy the matrix per query
   - uses CPU top-k
   - times dispatch, sync and top-k separately
-- [ ] Parity between backends:
+- [x] Parity between backends:
   - absolute score error is at most 1e-4
   - top-k matches exactly where scores are separated, with a tie-aware comparison within tolerance
   - there are zero cross-namespace hits
-- [ ] Metal dispatch is verified by native counters plus a hardware check.
+- [x] Metal dispatch is verified by native counters plus a hardware check.
 
 ### Service and CLI
 - [ ] The protobuf `memory.v1.MemoryService` defines Append, Search, DeleteEvent, Stats and Backup (local admin only), with a text/vector oneof and `top_k` limited to 1..100.
@@ -58,7 +58,7 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 
 ### Correctness gate
 - [x] `make test` (CPU-only) and `make sanitize` (ASan/UBSan) pass.
-- [ ] `make test-metal` passes on the M2 and fails clearly when no Metal hardware is present.
+- [x] `make test-metal` passes on the M2 and fails clearly when no Metal hardware is present.
 - [x] Raw bytes and search results survive restart, delete and an interrupted transaction. Concurrent read/write tests pass.
 
 ### Real-data eval
@@ -111,7 +111,7 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
 - [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
 - [ ] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
-- [ ] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
+- [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [ ] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [ ] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
 - [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
@@ -119,23 +119,24 @@ make bench && make bench-real && make report && test -s docs/decision.md
 ### Notes (updated each iteration)
 
 - **Done:**
-  - Phase 1 (873c5ab): C engine core, SQLite 3.54.1 vendored, `make build|test|sanitize|doctor`.
-  - Phase 2 (95703fc): the `cpu-neon` backend (`src/backends/cpu/cpu_opt.c`). `MEM_BACKEND_CPU` and `auto` now map to it.
-  - `tests/c/test_parity.c` compares `cpu-ref` against the backends listed in `MEM_TEST_BACKENDS` (default `cpu`; Phase 4 adds `metal`).
-  - All C tests pass under `make test`, `make sanitize` (ASan/UBSan) and `make tsan`.
-  - Measured parity: max score error 2.4e-7, 280 tie-only reorders, no separated mismatches.
-  - Informational timing: at 768 dims `cpu-neon` takes about 63 ns/vector versus 870 ns for `cpu-ref` (single thread).
+  - Phase 1 (873c5ab): C engine core.
+  - Phase 2 (95703fc): `cpu-neon` backend plus the parity suite.
+  - Phase 4 (d26024a): Metal backend (`src/backends/metal/`).
+    - The shader is compiled at runtime from `dot.metal`, embedded with `xxd`.
+    - `make test-metal` passes on the Apple M2. It covers verified GPU dispatch counters, restart parity, republish after writes, auto routing, and cpu-ref vs metal/auto parity: max error 2.4e-7, 0 separated mismatches.
+    - `make sanitize` (ASan/UBSan, including `test_metal`) and `make tsan` pass.
+  - The no-hardware failure path of `test-metal` was checked by code review only: `test_metal` exits 1, and a `METAL=0` build makes the target fail. It cannot be run on this machine.
 - **Design facts to keep:**
-  - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. The backend `score()` writes `scores[lo,hi)`.
-  - The matrix and score buffers are page-aligned (16 KiB) and sized to whole pages, so Metal can wrap them with `newBufferWithBytesNoCopy`.
-  - The old snapshot is freed before a rebuild, so rebuilds never duplicate memory.
-  - Test hooks are compiled only in the `test`, `sanitize` and `tsan` variants (`MEM_ENABLE_TEST_HOOKS`).
-  - The optimized CPU backend is single-threaded. Whether to add a multi-threaded CPU variant as a fairer baseline against the GPU is open; decide before Phase 6 and label it in reports.
+  - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. Backends write `scores[lo,hi)`.
+  - The matrix and score buffers are page-aligned and sized to whole pages. Metal wraps them with `newBufferWithBytesNoCopy` (zero copy).
+  - Backend slots: slot 0 is the primary backend, slot 1 is the CPU used by `auto` for scans smaller than `auto_gpu_min_rows`. That default of 16384 is provisional; calibrate it in Phase 6. `MEMORY_AUTO_GPU_MIN_ROWS` should become an env var in Go.
+  - Linking requires `-framework Metal -framework Foundation` on Darwin. `METAL=0` gives a CPU-only build, but it shares the `build/` dir, so run `make clean` when switching.
+  - Informational timing at about 2000 eligible vectors × 768: metal ≈ 470 µs/query, which is dominated by dispatch and sync, vs `cpu-neon` ≈ 110 µs. The crossover is untested.
+  - The optimized CPU backend is single-threaded. Whether to add a multi-threaded CPU baseline is still open; decide before Phase 6.
 - **Known limitation:** every write does a full rebuild from SQLite, which is O(N). Bulk bench ingest must use large `mem_append` batches, or an incremental in-memory merge needs adding before Phase 6.
 - **Next step:** Phase 3, the Go layer:
-  - `bindings/go` (cgo wrapper that copies across the ABI and links `build/release/libmemory.a`)
-  - `proto/memory/v1` plus generated code
+  - `go.mod`, plus `bindings/go` (cgo wrapper that copies across the ABI and links `build/release/libmemory.a` with the Metal frameworks)
+  - `proto/memory/v1/memory.proto` plus committed generated code (protoc is not installed; fetch a pinned protoc into `tools/` or use a Go-installed generator)
   - `internal/{config,service,httpapi}`
-  - `cmd/memoryd` (gorilla/mux + gRPC on loopback, graceful drain) and `cmd/memoryctl`
-  - Go tests for error mapping and the HTTP/gRPC endpoints.
-  - Phase 4 (Metal) could go first if Go tooling or deps are a blocker.
+  - `cmd/memoryd` (gorilla/mux + gRPC on loopback, bounded queue, graceful drain) and `cmd/memoryctl`
+  - Go tests for error mapping and the endpoints.
