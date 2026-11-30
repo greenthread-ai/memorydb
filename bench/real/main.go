@@ -40,6 +40,13 @@ var providerDefaults = map[string]map[string]string{
 		"MEMORY_EMBED_REVISION": "sha256:3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
 		"MEMORY_PROFILE_ID":     "nomic-embed-text-v1.5-q8_0",
 	},
+	"llamacpp-bge-small": {
+		"MEMORY_EMBED_URL":      "http://127.0.0.1:8094",
+		"MEMORY_EMBED_MODEL":    "bge-small-en-v1.5",
+		"MEMORY_EMBED_DIM":      "384",
+		"MEMORY_EMBED_REVISION": "sha256:f046db1dc724cf4f6f0a0c5917e922823b73eb1d27b8f9a9c2797f7866974804",
+		"MEMORY_PROFILE_ID":     "bge-small-en-v1.5-q8_0",
+	},
 	"ollama": {
 		"MEMORY_EMBED_URL":      "http://127.0.0.1:11434",
 		"MEMORY_EMBED_MODEL":    "nomic-embed-text",
@@ -159,12 +166,18 @@ func main() {
 	topK := flag.Int("k", 10, "top k")
 	runID := flag.String("run-id", "", "run ID (default: UTC timestamp + git sha)")
 	provider := flag.String("provider", "llamacpp", "embedding provider: llamacpp | ollama")
+	model := flag.String("model", "nomic", "llamacpp model: nomic | bge-small (scripts/embed-server.sh EMBED_MODEL)")
 	flag.Parse()
-	d, ok := providerDefaults[*provider]
+	key := *provider
+	if *provider == "llamacpp" && *model != "nomic" {
+		key = "llamacpp-" + *model
+	}
+	d, ok := providerDefaults[key]
 	if !ok {
-		fmt.Fprintln(os.Stderr, "bench-real: -provider must be llamacpp or ollama")
+		fmt.Fprintln(os.Stderr, "bench-real: -provider must be llamacpp or ollama; -model nomic or bge-small (llamacpp only)")
 		os.Exit(2)
 	}
+	modelKey = *model
 	defaults = d
 	providerKind = *provider
 	if err := run(*fixDir, *outDir, strings.Split(*backends, ","), *topK, *runID); err != nil {
@@ -426,6 +439,8 @@ func run(fixDir, outDir string, backends []string, topK int, runID string) error
 	suffix := "-real"
 	if providerKind != "llamacpp" {
 		suffix = "-" + providerKind + "-real"
+	} else if modelKey != "nomic" {
+		suffix = "-" + modelKey + "-real"
 	}
 	dir := filepath.Join(outDir, runID+suffix)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -592,7 +607,10 @@ func pct(v []float64, p float64) float64 {
 	return s[max(0, min(idx, len(s)-1))]
 }
 
-var providerKind = "llamacpp"
+var (
+	providerKind = "llamacpp"
+	modelKey     = "nomic"
+)
 
 // provider is the subset of the embedding adapters used by the evaluation.
 type provider interface {

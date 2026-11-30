@@ -53,9 +53,7 @@ func NewLlamaCpp(ctx context.Context, cfg Config) (*LlamaCpp, error) {
 		cfg.Timeout = 60 * time.Second
 	}
 	l := &LlamaCpp{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}}
-	if strings.Contains(strings.ToLower(cfg.Model), "nomic-embed") {
-		l.docPrefix, l.qPrefix = "search_document: ", "search_query: "
-	}
+	l.docPrefix, l.qPrefix = TaskPrefixes(cfg.Model)
 	var props struct {
 		ModelPath string `json:"model_path"`
 		BuildInfo string `json:"build_info"`
@@ -97,6 +95,20 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// TaskPrefixes returns the document and query prefixes required by the
+// model card: nomic-embed uses "search_document: " / "search_query: ";
+// BGE v1.5 English models prefix queries only.
+func TaskPrefixes(model string) (doc, query string) {
+	m := strings.ToLower(model)
+	switch {
+	case strings.Contains(m, "nomic-embed"):
+		return "search_document: ", "search_query: "
+	case strings.Contains(m, "bge-") && strings.Contains(m, "-en-v1.5"):
+		return "", "Represent this sentence for searching relevant passages: "
+	}
+	return "", ""
 }
 
 // Tokenizer identifies the tokenizer used for token counts.

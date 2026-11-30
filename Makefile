@@ -113,13 +113,15 @@ tools:
 # PROVIDER=ollama (ollama serve + ollama pull nomic-embed-text).
 BENCH_REAL_BACKENDS ?= cpu,metal
 PROVIDER ?= llamacpp
+# EMBED_MODEL=nomic (default, 768d, :8092) or bge-small (384d, :8094); llamacpp only.
+EMBED_MODEL ?= nomic
 bench-real: build/release/libmemory.a
 ifeq ($(PROVIDER),ollama)
 	@curl -sf -m 3 http://127.0.0.1:11434/api/version >/dev/null || { echo "bench-real: Ollama not reachable on 127.0.0.1:11434 (ollama serve)" >&2; exit 1; }
 else
-	@scripts/embed-server.sh status >/dev/null || { echo "bench-real: embedding provider not running; start it with scripts/embed-server.sh start" >&2; exit 1; }
+	@EMBED_MODEL=$(EMBED_MODEL) scripts/embed-server.sh status >/dev/null || { echo "bench-real: embedding provider not running; start it with EMBED_MODEL=$(EMBED_MODEL) scripts/embed-server.sh start" >&2; exit 1; }
 endif
-	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/real -provider $(PROVIDER) -backends $(BENCH_REAL_BACKENDS)
+	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/real -provider $(PROVIDER) -model $(EMBED_MODEL) -backends $(BENCH_REAL_BACKENDS)
 
 # Deterministic benchmark matrix on this machine (long: ~45-60 min incl. two
 # 10-minute sustained runs). Results: bench/results/<run-id>/. Pass extra
