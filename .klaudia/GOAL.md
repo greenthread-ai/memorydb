@@ -62,10 +62,10 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 - [x] Raw bytes and search results survive restart, delete and an interrupted transaction. Concurrent read/write tests pass.
 
 ### Real-data eval
-- [ ] Real-mode provider: the Homebrew `llama-server` (llama.cpp 0.9.0 build 12110, Metal) runs as a separately started service with `--embeddings` on `127.0.0.1:8092`. It serves a dedicated small embedding GGUF, defaulting to `nomic-embed-text-v1.5` (768d), with `bge-small-en-v1.5` (384d) as an option. The model is never the LFM3 chat model.
-  - `scripts/embed-server.sh start|stop|status` manages it. It downloads into `~/.cache/llama.cpp` via `-hf` and needs no root.
+- [x] Real-mode provider: the Homebrew `llama-server` (llama.cpp 0.9.0 build 12110, Metal) runs as a separately started service with `--embeddings` on `127.0.0.1:8092`. It serves a dedicated small embedding GGUF, defaulting to `nomic-embed-text-v1.5` (768d), with `bge-small-en-v1.5` (384d) as an option. The model is never the LFM3 chat model.
+  - `scripts/embed-server.sh start|stop|status` manages it. It downloads the GGUF from a pinned Hugging Face commit into the git-ignored `models/` directory in the project (not `~/.cache`, so nothing is written outside the project), verifies its SHA-256 and needs no root.
   - The GGUF filename, SHA-256 and llama.cpp build are recorded in each run.
-- [ ] The embedding adapter (`MEMORY_EMBED_PROVIDER=llamacpp`) calls the OpenAI-compatible `POST /v1/embeddings`:
+- [x] The embedding adapter (`MEMORY_EMBED_PROVIDER=llamacpp`) calls the OpenAI-compatible `POST /v1/embeddings`:
   - the dimension is verified
   - batches are bounded
   - task prefixes (`search_document:` / `search_query:`) are applied as the model card requires
@@ -73,8 +73,8 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
   - if `/tokenize` is unavailable, real mode halts; word counts are never used
   - an Ollama `/api/embed` adapter is optional
 - [ ] The contention run (bench case `contention`) uses `~/Projects/liquidlfm3` (`lfm start`, LFM3-Omni-2B on `127.0.0.1:8091`) as the "local model active" load. The model's memory use is noted, and the case is skipped with a reason if it would cause swapping.
-- [ ] A checked-in synthetic conversation fixture has at least 30 labeled queries covering exact terms, paraphrase, multi-turn, changed preference, negative and namespace cases.
-- [ ] `make bench-real` reports Recall@5, Recall@10, MRR and per-query results for CPU and Metal using identical embeddings.
+- [x] A checked-in synthetic conversation fixture has at least 30 labeled queries covering exact terms, paraphrase, multi-turn, changed preference, negative and namespace cases.
+- [x] `make bench-real` reports Recall@5, Recall@10, MRR and per-query results for CPU and Metal using identical embeddings.
 
 ### Benchmarks and decision
 - [ ] `make bench` runs the following matrix on the M2:
@@ -112,7 +112,52 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
 - [x] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
 - [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
-- [ ] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
+- [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
+- [ ] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
+- [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
+
+### Notes (updated each iteration)
+
+- **Done:**
+  - Phase 1 (873c5ab): C engine core.
+  - Phase 2 (95703fc): `cpu-neon` backend plus the parity suite.
+  - Phase 4 (d26024a): Metal backend, `make test-metal`.
+  - Phase 3 (28e8812): Go layer (bindings, proto, service, HTTP/gRPC, `memoryd`, `memoryctl`).
+  - Phase 5 (72b0251, results daad653): real-mode evaluation.
+    - `scripts/embed-server.sh` runs llama-server with nomic-embed-text-v1.5 Q8_0 (HF commit 0188c9b, sha256 3e2434…c3b7).
+    - `internal/embed/llamacpp.go`: `/v1/embeddings` in bounded batches with task prefixes; the served file's SHA-256 must match `MEMORY_EMBED_REVISION`; `ChunkText` uses `/tokenize` counts.
+    - `fixtures/real`: 96 events, 41 queries.
+    - `bench/real` (`make bench-real`).
+    - First run (`bench/results/20261130T093017Z-72b0251-real`): Recall@1 0.909, Recall@5/10 1.000, MRR 0.944 for both `cpu-neon` and `metal`, 0 cross-namespace hits, identical top-k on all 41 queries.
+    - Full text search p50 ≈ 8.3 ms, almost all of it query embedding. Native search: `cpu-neon` 0.04 ms vs `metal` 0.21 ms at about 30 vectors per namespace.
+    - Also verified live: `memoryd` with `MEMORY_EMBED_PROVIDER=llamacpp` does a text append and a text search over HTTP, with no request text in the logs.
+  - `make test`, `make sanitize`, `make tsan` and `make test-metal` all pass.
+- **Caveat:** the fixture is small (26–39 chunks per namespace), so Recall@10 says little and Recall@1/MRR matter more. The provider's Metal offload is recorded only as "available" via `llama-server --list-devices`, not verified.
+- **Design facts to keep:**
+  - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. Metal wraps the core's page-aligned buffers without copying.
+  - `auto` uses metal for scans of at least `auto_gpu_min_rows` vectors (default 16384, provisional; env `MEMORY_AUTO_GPU_MIN_ROWS`) and the CPU below that.
+  - Service rules: errors map through one `service.Kind` table; embedding runs before admission and before the transaction; `ctx` is checked before the native call.
+  - Use the Makefile targets, not bare `go test`. Go relinks via `-ldflags -X nativeBuildID=<hash of libmemory.a>`.
+  - Shell gotcha: the user's `CDPATH` is set, so scripts must use `CDPATH= cd --`.
+  - The CPU backend is single-threaded. Whether to add a multi-threaded baseline is still open; decide in Phase 6 and label it in reports.
+- **Known limitation:** every write does a full rebuild from SQLite, which is O(N). Bench ingest must use large batches (tens of thousands of events per `mem_append`), or an incremental merge needs adding.
+- **Remaining:**
+  - Phase 6: `make bench`, matrix plus sustained plus contention case.
+  - Phase 7: `make report`, `docs/decision.md`, README, `make verify`, and a stronger `make doctor` (check go, the Metal device and the provider).
+- **Next step:** Phase 6. Build `bench/native`, a Go or C harness with a seeded generator and fixture hashes, that:
+  - ingests 4K–1M vectors at 384 and 768 dims in large batches
+  - for each backend (cpu-ref, cpu-neon, metal) runs at least 3 runs × 200+ queries with warm-up and alternating backend order, k=10, batch 1 and 16 (labelled as repeated single calls), 1 and 10 namespaces, warm vs cold open, and appends of 1, 100 and 1000
+  - records p50/p95/p99, QPS, RSS/footprint and native counters
+  - adds service-level HTTP/gRPC cached-vector recall, a 10-minute sustained run and the LFM3 contention case
+  - writes JSON/CSV plus a report to `bench/results/<run-id>/`
+  - skips 1M×768 with a stated reason
+## Progress
+
+- [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
+- [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
+- [x] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
+- [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
+- [x] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [ ] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
 - [ ] Phase 7 — `make report`, `docs/decision.md` verdict, README/docs complete
 
