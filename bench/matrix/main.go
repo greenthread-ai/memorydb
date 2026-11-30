@@ -49,6 +49,7 @@ type options struct {
 	SustainClients  int
 	Contention      bool
 	ContentionURL   string
+	ContentionKey   string // path to an API key file; the key is never logged or recorded
 	Notes           string
 	RunID           string
 	BuildFlags      string
@@ -107,6 +108,7 @@ func main() {
 	flag.IntVar(&o.SustainClients, "sustain-clients", 4, "closed-loop clients in sustained run")
 	flag.BoolVar(&o.Contention, "contention", false, "run the contention case (local LLM generating)")
 	flag.StringVar(&o.ContentionURL, "contention-url", "http://127.0.0.1:8091", "local LLM server (llama-server API)")
+	flag.StringVar(&o.ContentionKey, "contention-key-file", "", "file whose first non-empty line is a bearer API key for the LLM (e.g. lfm's .api-keys)")
 	flag.StringVar(&o.Notes, "notes", "", "ambient/thermal/operator notes recorded in the report")
 	flag.StringVar(&o.RunID, "run-id", "", "run ID (default UTC timestamp + git sha)")
 	flag.StringVar(&o.BuildFlags, "build-flags", buildFlags, "native build flags (set by Makefile)")

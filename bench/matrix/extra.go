@@ -496,6 +496,22 @@ func (b *bench) contention() error {
 	}
 	resp.Body.Close()
 	cr.LLMRSSBytes = llmRSS()
+	auth := ""
+	if b.o.ContentionKey != "" {
+		data, err := os.ReadFile(b.o.ContentionKey)
+		if err != nil {
+			return fmt.Errorf("contention key file: %w", err)
+		}
+		for _, l := range strings.Split(string(data), "\n") {
+			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+				auth = "Bearer " + l
+				break
+			}
+		}
+		if auth == "" {
+			return fmt.Errorf("contention key file %s has no key", b.o.ContentionKey)
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	var done, errs atomic.Int64
@@ -506,6 +522,9 @@ func (b *bench) contention() error {
 		for ctx.Err() == nil {
 			req, _ := http.NewRequestWithContext(ctx, "POST", b.o.ContentionURL+"/v1/chat/completions", bytes.NewBufferString(body))
 			req.Header.Set("Content-Type", "application/json")
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
 			r, err := http.DefaultClient.Do(req)
 			if err != nil {
 				if ctx.Err() == nil {

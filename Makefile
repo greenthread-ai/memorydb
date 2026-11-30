@@ -135,11 +135,13 @@ bench-quick: build/release/libmemory.a
 	  -sustain 10s -service-datasets n16384-d384-ns1 -sustain-dataset n16384-d384-ns1 -out build/bench-quick $(BENCH_ARGS)
 
 # Contention case: requires a separately started local LLM on 127.0.0.1:8091
-# (scripts/contention-llm.sh start: LFM3 via llama-server, loopback only).
+# (scripts/contention-llm.sh start: LFM3 via llama-server, loopback only; or
+# `LFM_UPSTREAM_PORT=8093 lfm start` with CONTENTION_KEY_FILE=~/Projects/liquidlfm3/.api-keys).
 # Measures the same datasets idle, then while the LLM generates. Reuses cached datasets.
 bench-contention: build/release/libmemory.a
 	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -sizes 65536,262144 -dims 384,768 -layouts 1 -backends cpu,metal \
-	  -batches 1 -service=false -append=false -sustain 0 -parity-queries 0 -contention $(BENCH_ARGS)
+	  -batches 1 -service=false -append=false -sustain 0 -parity-queries 0 -contention \
+	  $(if $(CONTENTION_KEY_FILE),-contention-key-file $(CONTENTION_KEY_FILE)) $(BENCH_ARGS)
 
 # Deterministic verification on the target: all CPU tests + Go + smoke, then
 # the explicit Metal smoke/parity (fails clearly without Metal hardware).
