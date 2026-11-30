@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention verify verify-ci report
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -132,6 +132,21 @@ bench-quick: build/release/libmemory.a
 bench-contention: build/release/libmemory.a
 	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -sizes 65536,262144 -dims 384,768 -layouts 1 -backends cpu,metal \
 	  -batches 1 -service=false -append=false -sustain 0 -parity-queries 0 -contention $(BENCH_ARGS)
+
+# Deterministic verification on the target: all CPU tests + Go + smoke, then
+# the explicit Metal smoke/parity (fails clearly without Metal hardware).
+verify: test test-metal
+	@echo "verify: OK (CPU tests, Go, smoke, Metal)"
+
+# CPU-only CI target (no Metal hardware required to pass).
+verify-ci: test
+	@echo "verify-ci: OK (CPU-only)"
+
+# Evaluates docs/gates.md against the latest bench/results and writes
+# docs/decision.md. Runs verify, sanitize and tsan first; make stops on any
+# failure, so reaching the report step means they passed.
+report: verify sanitize tsan
+	$(GO) run ./bench/report -verified verify,sanitize,tsan
 
 # Regenerates proto/memory/v1/*.pb.go (committed). Needs network once for tools.
 proto: tools
