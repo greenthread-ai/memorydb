@@ -144,11 +144,14 @@ type realBackend struct {
 }
 
 type realRun struct {
-	RunID        string             `json:"run_id"`
-	ProviderKind string             `json:"provider_kind"`
-	Backends     []realBackend      `json:"backends"`
-	EmbedMs      map[string]float64 `json:"embedding_ms"`
-	Parity       []struct {
+	RunID        string `json:"run_id"`
+	ProviderKind string `json:"provider_kind"`
+	Provider     struct {
+		ModelPath string `json:"model_path"`
+	} `json:"provider"`
+	Backends []realBackend      `json:"backends"`
+	EmbedMs  map[string]float64 `json:"embedding_ms"`
+	Parity   []struct {
 		Pair       string `json:"pair"`
 		Mismatches int    `json:"mismatches"`
 	} `json:"backend_parity"`
@@ -266,8 +269,10 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 				if r.ProviderKind == "" {
 					r.ProviderKind = "llamacpp"
 				}
-				realByProvider[r.ProviderKind] = r
-				realDirs[r.ProviderKind] = d
+				// One entry per provider+model (latest run wins).
+				k := r.ProviderKind + ":" + strings.TrimSuffix(filepath.Base(r.Provider.ModelPath), ".gguf")
+				realByProvider[k] = r
+				realDirs[k] = d
 			}
 		}
 	}
@@ -587,7 +592,7 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 				b.Overall.Recall1, b.Overall.Recall5, b.Overall.Recall10, b.Overall.MRR, b.Overall.Positive, r.RunID))
 		}
 	}
-	add("quality", "real fixture Recall@10 >= 0.8 on every backend and embedding provider (real retrieval works)", qOK, "%s", strings.Join(qp, "; "))
+	add("quality", "real fixture Recall@10 >= 0.8 on every backend, embedding provider and model (real retrieval works)", qOK, "%s", strings.Join(qp, "; "))
 	o.Quality = allPass(o.Checks, "quality")
 
 	// ---------------- qualifiers ----------------

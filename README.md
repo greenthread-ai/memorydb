@@ -81,6 +81,10 @@ curl -s -X POST localhost:7700/v1/search -d '{"namespace":"n","text":"what is my
 kill %1; scripts/embed-server.sh stop
 ```
 
+- **Smaller model option.** `EMBED_MODEL=bge-small scripts/embed-server.sh start` serves `bge-small-en-v1.5` Q8_0 instead.
+  - Settings: 384 dims, CLS pooling, port 8094; pinned commit and SHA-256 like nomic.
+  - Use `EMBED_MODEL=bge-small scripts/embed-server.sh env` for its settings and `make bench-real EMBED_MODEL=bge-small` to evaluate it.
+  - BGE applies its instruction prefix to queries only.
 - **Chunking.** Chunks are at most 256 model tokens, without overlap, on word or UTF-8 boundaries. Token counts come from the model's own tokenizer through llama-server's `/tokenize`.
 - **Provider checks at startup.** The served model's SHA-256 must match `MEMORY_EMBED_REVISION`, and its dimension must match `MEMORY_EMBED_DIM`. If either doesn't, the service refuses to start.
 - **Prefixes.** The nomic task prefixes (`search_document:` / `search_query:`) are applied automatically.
@@ -159,7 +163,7 @@ No credentials are embedded or required.
 | `proto` | Lints and regenerates `proto/memory/v1/*.pb.go` with pinned buf/protoc-gen-go/protoc-gen-go-grpc (`make tools` installs them into `tools/bin`). Generated code is committed |
 | `bench` | Full deterministic benchmark matrix (~50 min) → `bench/results/<run-id>/` |
 | `bench-quick` | 30-second sanity run of the same harness (not for decisions) |
-| `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. `PROVIDER=llamacpp` (default, needs the embedding server) or `PROVIDER=ollama` |
+| `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. `PROVIDER=llamacpp` (default, needs the embedding server; `EMBED_MODEL=nomic` or `bge-small`) or `PROVIDER=ollama` |
 | `bench-contention` | Benchmark subset measured idle and then while a local LLM generates. `scripts/contention-llm.sh start` serves LFM3 from `~/Projects/liquidlfm3` on loopback `:8091` |
 | `report` | Runs `verify`, `sanitize`, `tsan`, then evaluates `docs/gates.md` → `docs/decision.md` |
 
