@@ -103,7 +103,13 @@ type cold struct {
 }
 
 type contention struct {
-	SkippedCause string `json:"skipped"`
+	URL          string       `json:"llm_url"`
+	LLMRSSBytes  uint64       `json:"llm_rss_bytes"`
+	Completions  int64        `json:"completions_during_run"`
+	LLMErrors    int64        `json:"llm_errors"`
+	Cases        []caseResult `json:"cases"`
+	SwapDelta    int64        `json:"swap_delta_bytes"`
+	SkippedCause string       `json:"skipped"`
 }
 
 type matrix struct {
@@ -158,42 +164,64 @@ type check struct {
 }
 
 type outcome struct {
-	Generated   string   `json:"generated_utc"`
-	BenchRun    string   `json:"bench_run"`
-	RealRun     string   `json:"real_run"`
-	CodeSHA     string   `json:"code_sha"`
-	Verified    []string `json:"verified_targets"`
-	Checks      []check  `json:"checks"`
-	Correctness bool     `json:"correctness_pass"`
-	Practical   bool     `json:"practical_pass"`
-	Product     bool     `json:"product_pass"`
-	Quality     bool     `json:"quality_pass"`
-	OnM2        bool     `json:"measured_on_m2"`
-	Verdict     string   `json:"verdict"`
-	Provisional bool     `json:"provisional"`
-	Qualifiers  []string `json:"qualifiers"`
-	Sensitivity []string `json:"sensitivity"`
-	VerdictWhy  string   `json:"verdict_reason"`
+	Generated     string   `json:"generated_utc"`
+	BenchRun      string   `json:"bench_run"`
+	RealRun       string   `json:"real_run"`
+	ContentionRun string   `json:"contention_run,omitempty"`
+	CodeSHA       string   `json:"code_sha"`
+	Verified      []string `json:"verified_targets"`
+	Checks        []check  `json:"checks"`
+	Correctness   bool     `json:"correctness_pass"`
+	Practical     bool     `json:"practical_pass"`
+	Product       bool     `json:"product_pass"`
+	Quality       bool     `json:"quality_pass"`
+	OnM2          bool     `json:"measured_on_m2"`
+	Verdict       string   `json:"verdict"`
+	Provisional   bool     `json:"provisional"`
+	Qualifiers    []string `json:"qualifiers"`
+	Sensitivity   []string `json:"sensitivity"`
+	VerdictWhy    string   `json:"verdict_reason"`
 }
 
 func main() {
 	results := flag.String("results", "", "bench/matrix results dir (default: latest in bench/results)")
 	real := flag.String("real", "", "bench/real results dir (default: latest *-real)")
+	contDir := flag.String("contention", "", "contention results dir (default: latest run with a measured contention section)")
 	verified := flag.String("verified", "", "comma-separated make targets that passed in this invocation")
 	out := flag.String("out", "docs/decision.md", "decision document")
 	flag.Parse()
-	if err := run(*results, *real, *verified, *out); err != nil {
+	if err := run(*results, *real, *contDir, *verified, *out); err != nil {
 		fmt.Fprintln(os.Stderr, "report:", err)
 		os.Exit(1)
 	}
 }
 
-func latest(pattern string, real bool) string {
+// latest returns the newest results dir of a kind: "real" (bench/real),
+// "matrix" (a bench/matrix run without a contention section) or
+// "contention" (a bench/matrix run whose contention section was measured).
+func latest(pattern, kind string) string {
 	dirs, _ := filepath.Glob(pattern)
 	var keep []string
 	for _, d := range dirs {
-		if strings.HasSuffix(d, "-real") == real {
-			if _, err := os.Stat(filepath.Join(d, "results.json")); err == nil {
+		if _, err := os.Stat(filepath.Join(d, "results.json")); err != nil {
+			continue
+		}
+		isReal := strings.HasSuffix(d, "-real")
+		switch kind {
+		case "real":
+			if isReal {
+				keep = append(keep, d)
+			}
+		case "matrix", "contention":
+			if isReal {
+				continue
+			}
+			var m matrix
+			if readJSON(filepath.Join(d, "results.json"), &m) != nil {
+				continue
+			}
+			measured := m.Contention != nil && m.Contention.SkippedCause == "" && len(m.Contention.Cases) > 0
+			if (kind == "matrix" && m.Contention == nil) || (kind == "contention" && measured) {
 				keep = append(keep, d)
 			}
 		}
@@ -213,13 +241,18 @@ func readJSON(path string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-func run(resultsDir, realDir, verified, out string) error {
+func run(resultsDir, realDir, contDir, verified, out string) error {
 	if resultsDir == "" {
-		resultsDir = latest("bench/results/*", false)
+		resultsDir = latest("bench/results/*", "matrix")
 	}
 	if realDir == "" {
-		realDir = latest("bench/results/*", true)
+		realDir = latest("bench/results/*", "real")
 	}
+	if contDir == "" {
+		contDir = latest("bench/results/*", "contention")
+	}
+	var cm matrix
+	haveC := contDir != "" && readJSON(filepath.Join(contDir, "results.json"), &cm) == nil
 	o := &outcome{Generated: time.Now().UTC().Format(time.RFC3339), CodeSHA: gitSHA()}
 	for _, v := range strings.Split(verified, ",") {
 		if v = strings.TrimSpace(v); v != "" {
@@ -535,7 +568,7 @@ func run(resultsDir, realDir, verified, out string) error {
 		if m.SwapBefore > 1<<30 {
 			o.Qualifiers = append(o.Qualifiers, fmt.Sprintf("%.1f GiB of swap was already in use when the benchmark started", float64(m.SwapBefore)/(1<<30)))
 		}
-		if m.Contention == nil || m.Contention.SkippedCause != "" {
+		if !haveC {
 			o.Qualifiers = append(o.Qualifiers, "Contention run (local LLM active) has not been measured; run `make bench-contention` with the LLM server up")
 		}
 		if sha := strings.TrimSuffix(m.Environment["git_sha"], "-dirty"); sha != "" && !strings.HasPrefix(o.CodeSHA, sha) {
@@ -591,7 +624,13 @@ func run(resultsDir, realDir, verified, out string) error {
 	if haveM {
 		_ = os.WriteFile(filepath.Join(resultsDir, "gates.json"), js, 0o644)
 	}
+	if haveC {
+		o.ContentionRun = cm.RunID
+	}
 	doc := render(o, &m, &rr, resultsDir, realDir)
+	if haveC {
+		doc += renderContention(&cm, contDir)
+	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return err
 	}

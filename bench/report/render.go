@@ -199,3 +199,30 @@ func render(o *outcome, m *matrix, rr *realRun, resultsDir, realDir string) stri
 	}
 	return b.String()
 }
+
+// renderContention compares batch-1 cases measured with a local LLM
+// generating against the same datasets measured in the same session without
+// it (the contention run also runs the plain matrix on those datasets).
+func renderContention(cm *matrix, dir string) string {
+	c := cm.Contention
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## Contention (local LLM generating) — supplementary\n\n")
+	fmt.Fprintf(&b, "From `%s`: LLM at %s (RSS %.0f MiB), %d completions and %d errors while measuring, swap delta %+d MiB. Not a gate; baselines are the same datasets measured in the same session without the LLM.\n\n",
+		dir, c.URL, float64(c.LLMRSSBytes)/(1<<20), c.Completions, c.LLMErrors, c.SwapDelta>>20)
+	base := map[string]caseResult{}
+	for _, x := range cm.Cases {
+		if x.Batch == 1 {
+			base[x.Dataset+"/"+x.Backend] = x
+		}
+	}
+	fmt.Fprintf(&b, "| dataset | backend | p95 idle ms | p95 with LLM ms | change |\n|---|---|---|---|---|\n")
+	for _, x := range c.Cases {
+		be := strings.TrimSuffix(x.Backend, " (llm active)")
+		bl, ok := base[x.Dataset+"/"+be]
+		if !ok || bl.MedWallP95 == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "| %s | %s | %.3f | %.3f | %+.0f%% |\n", x.Dataset, be, bl.MedWallP95, x.MedWallP95, (x.MedWallP95/bl.MedWallP95-1)*100)
+	}
+	return b.String()
+}
