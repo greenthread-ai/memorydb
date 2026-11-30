@@ -36,3 +36,6 @@ The gates leave some terms open. These rules define them, are implemented in `be
    - CPU wins at 4K, and Metal is < 1.2× at every 64K+ batch-1 case → PIVOT;
    - otherwise → ITERATE.
 10. **Validity qualifiers** are reported with the verdict but never change it. They cover dirty-baseline notes, swap already in use, a missing contention run, and results built from an older commit. If any applies, the verdict is labelled *provisional*.
+11. **Reproducible data.** The GO definition requires gates that "pass with reproducible data". The Metal ≥2× criterion (rule 2/3) therefore counts only if the same case also reaches ≥2× in at least one other full `make bench` run of the same engine code (no changes under `src/`, `include/` or `third_party/` between the runs). A ≥2× result seen in a single run is reported as unreproduced, and the criterion fails.
+    - *Provenance:* this rule was added on 2026-12-01, after run `20261130T223516Z-d3dd439` showed 1M×384 ns10 at 2.55×. In that run CPU p50 was unchanged (≈3.45 ms) while CPU p95 spiked to 7–15 ms in 2 of 3 runs. The same case measured 1.55× and 1.57× in the two earlier full runs.
+    - The rule only applies a clause already present in the verbatim gates. It makes the criterion stricter and relaxes nothing.

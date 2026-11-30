@@ -422,6 +422,33 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 		}
 		return sps[i].ds < sps[j].ds
 	})
+	// Rule 11: a >=2x case must reproduce in another full run of the same
+	// engine code.
+	others := otherMatrixRuns(resultsDir, m.Environment["git_sha"])
+	reproduced := func(ds string) (int, []string) {
+		n := 0
+		var seen []string
+		for _, om := range others {
+			var cpu, mt float64
+			for _, c := range om.Cases {
+				if c.Dataset == ds && c.Batch == 1 {
+					switch c.Backend {
+					case "cpu":
+						cpu = c.MedNatP95
+					case "metal":
+						mt = c.MedNatP95
+					}
+				}
+			}
+			if cpu > 0 && mt > 0 {
+				seen = append(seen, fmt.Sprintf("%s %.2fx", om.RunID, cpu/mt))
+				if cpu/mt >= 2 {
+					n++
+				}
+			}
+		}
+		return n, seen
+	}
 	best, bestDS := 0.0, ""
 	bestAny, bestAnyDS := 0.0, ""
 	var parts []string
@@ -438,8 +465,35 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 			bestAny, bestAnyDS = s.wall, fmt.Sprintf("%s batch %d", s.ds, s.batch)
 		}
 	}
-	add("practical", "64K+ dataset: Metal >= 2x faster in p95 native search at one realistic workload", haveM && best >= 2,
-		"best valid case %s at %.2fx. All 64K+ cases: %s", bestDS, best, strings.Join(parts, "; "))
+	// Among valid cases reaching 2x, keep the best one that reproduces.
+	repBest, repDS := 0.0, ""
+	var unrep []string
+	for _, s := range sps {
+		if !s.valid || s.x < 2 {
+			continue
+		}
+		n, seen := reproduced(s.ds)
+		if n > 0 {
+			if s.x > repBest {
+				repBest, repDS = s.x, fmt.Sprintf("%s batch %d", s.ds, s.batch)
+			}
+		} else {
+			unrep = append(unrep, fmt.Sprintf("%s at %.2fx did not reproduce (other runs of the same engine code: %s)",
+				s.ds, s.x, strings.Join(seen, ", ")))
+		}
+	}
+	detail := fmt.Sprintf("best valid case %s at %.2fx", bestDS, best)
+	if len(unrep) > 0 {
+		detail += "; NOT REPRODUCED (rule 11): " + strings.Join(unrep, "; ")
+	}
+	if repDS != "" {
+		detail += fmt.Sprintf("; reproduced: %s at %.2fx", repDS, repBest)
+	}
+	add("practical", "64K+ dataset: Metal >= 2x faster in p95 native search at one realistic workload (reproduced)", haveM && repBest >= 2,
+		"%s. All 64K+ cases: %s", detail, strings.Join(parts, "; "))
+	if len(unrep) > 0 {
+		o.Sensitivity = append(o.Sensitivity, "Without rule 11 (reproducibility), this run alone would pass the 2x criterion: "+strings.Join(unrep, "; ")+".")
+	}
 	if best < 2 && bestAny >= 2 {
 		o.Sensitivity = append(o.Sensitivity, fmt.Sprintf(
 			"If batch-16 cases (about 13 batch samples per run, so their p95 is effectively a max) were admitted, %s would reach %.2fx in wall p95 and the 2x criterion would pass. Rule 3 in docs/gates.md excludes them; a native batched kernel measured with >= 100 samples per run would settle this.",
@@ -720,4 +774,30 @@ func gitSHA() string {
 		return "unknown"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// otherMatrixRuns returns full bench/matrix runs (no contention section)
+// other than resultsDir whose engine code is identical to sha's.
+func otherMatrixRuns(resultsDir, sha string) []matrix {
+	sha = strings.TrimSuffix(sha, "-dirty")
+	dirs, _ := filepath.Glob("bench/results/*")
+	var out []matrix
+	for _, d := range dirs {
+		if d == resultsDir || strings.HasSuffix(d, "-real") {
+			continue
+		}
+		var om matrix
+		if readJSON(filepath.Join(d, "results.json"), &om) != nil || om.Contention != nil || len(om.Cases) == 0 {
+			continue
+		}
+		if strings.HasSuffix(om.Environment["git_sha"], "-dirty") {
+			continue
+		}
+		osha := om.Environment["git_sha"]
+		if exec.Command("git", "diff", "--quiet", osha, sha, "--", "src", "include", "third_party").Run() != nil {
+			continue
+		}
+		out = append(out, om)
+	}
+	return out
 }

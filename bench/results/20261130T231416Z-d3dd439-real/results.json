@@ -1,0 +1,6461 @@
+{
+  "run_id": "20261130T231416Z-d3dd439",
+  "started_utc": "2026-11-30T23:14:16Z",
+  "environment": {
+    "cpu": "Apple M2",
+    "git_sha": "d3dd439",
+    "go": "go1.27.1",
+    "macos": "27.2.1",
+    "mem_bytes": "17179869184",
+    "native_build": "21b7699a8b5ec1d6",
+    "os": "darwin/arm64",
+    "power": "Now drawing from 'AC Power'",
+    "provider_device": "available: BLAS: Accelerate (0 MiB, 0 MiB free); MTL0: Apple M2 (12124 MiB, 12123 MiB free) (offload not verified)"
+  },
+  "provider": {
+    "model_path": "/Users/nickglynn/Projects/memorydb/models/nomic-embed-text-v1.5.Q8_0.gguf",
+    "model_sha256": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+    "build_info": "b12110-cd959bae9",
+    "dim": 768,
+    "doc_prefix": "search_document: ",
+    "query_prefix": "search_query: ",
+    "tokenizer": "llamacpp-tokenize:nomic-embed-text-v1.5@sha256:3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7"
+  },
+  "provider_kind": "llamacpp",
+  "profile_id": "nomic-embed-text-v1.5-q8_0",
+  "events": 96,
+  "chunks": 97,
+  "max_chunk_tokens_observed": 256,
+  "total_tokens": 1990,
+  "chunks_per_namespace": {
+    "alice": 39,
+    "bob": 32,
+    "carol": 26
+  },
+  "top_k": 10,
+  "embedding_ms": {
+    "chunking_total": 12.692417,
+    "documents_total": 696.864417,
+    "query_p50": 9.519083,
+    "query_p95": 12.209833
+  },
+  "backends": [
+    {
+      "requested": "cpu",
+      "effective": "cpu-neon",
+      "device": "cpu",
+      "overall": {
+        "positive_queries": 33,
+        "recall_at_1": 0.9090909090909091,
+        "recall_at_5": 1,
+        "recall_at_10": 1,
+        "mrr": 0.9444444444444444,
+        "no_evidence_queries": 8
+      },
+      "by_category": {
+        "changed_preference": {
+          "positive_queries": 4,
+          "recall_at_1": 0.75,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 0.8333333333333334,
+          "no_evidence_queries": 0
+        },
+        "exact": {
+          "positive_queries": 8,
+          "recall_at_1": 1,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 1,
+          "no_evidence_queries": 0
+        },
+        "multi_turn": {
+          "positive_queries": 4,
+          "recall_at_1": 0.5,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 0.7083333333333333,
+          "no_evidence_queries": 0
+        },
+        "namespace": {
+          "positive_queries": 0,
+          "recall_at_1": 0,
+          "recall_at_5": 0,
+          "recall_at_10": 0,
+          "mrr": 0,
+          "no_evidence_queries": 4
+        },
+        "negative": {
+          "positive_queries": 0,
+          "recall_at_1": 0,
+          "recall_at_5": 0,
+          "recall_at_10": 0,
+          "mrr": 0,
+          "no_evidence_queries": 4
+        },
+        "paraphrase": {
+          "positive_queries": 17,
+          "recall_at_1": 1,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 1,
+          "no_evidence_queries": 0
+        }
+      },
+      "cross_namespace_hits": 0,
+      "queries": [
+        {
+          "id": "q01",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "Quaybank",
+          "relevant": [
+            "a1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.6566357,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.6566357,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.49419641,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.44554442,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.43992203,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.4238067,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.4185461,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.41648138,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.41341597,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.40934765,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.40062863,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 103125,
+          "full_text_search_ns": 9409375
+        },
+        {
+          "id": "q02",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "Ricardo Mendes",
+          "relevant": [
+            "a1-07"
+          ],
+          "rank": 1,
+          "top_score": 0.68972516,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.68972516,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.50614727,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.48218393,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.464912,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.46432617,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.46384528,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4590578,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.44285992,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.43625432,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.4214762,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 116667,
+          "full_text_search_ns": 8315917
+        },
+        {
+          "id": "q03",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "tram 28",
+          "relevant": [
+            "a1-03"
+          ],
+          "rank": 1,
+          "top_score": 0.67654836,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.67654836,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.57517916,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.476071,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.45843112,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-06",
+              "chunk_id": 23,
+              "score": 0.45068425,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.44654942,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.44300354,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.44246244,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.43829763,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-07",
+              "chunk_id": 31,
+              "score": 0.42387384,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 37917,
+          "full_text_search_ns": 8763541
+        },
+        {
+          "id": "q04",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "moliceiro boat in Aveiro",
+          "relevant": [
+            "a3-05"
+          ],
+          "rank": 1,
+          "top_score": 0.5690591,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.5690591,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.5317689,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.5146293,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.49959195,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.4983219,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.48998207,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.46894926,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.46687928,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.46085328,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.44989482,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 81791,
+          "full_text_search_ns": 9087625
+        },
+        {
+          "id": "q05",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "Which city did I relocate to for work?",
+          "relevant": [
+            "a1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.69095254,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.69095254,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-02",
+              "chunk_id": 2,
+              "score": 0.6385765,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.6134545,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-01",
+              "chunk_id": 25,
+              "score": 0.55694294,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.546824,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.54593277,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.53461504,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5262617,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.525332,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.5177282,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 69333,
+          "full_text_search_ns": 9766375
+        },
+        {
+          "id": "q06",
+          "category": "multi_turn",
+          "namespace": "alice",
+          "text": "What is my dog called?",
+          "relevant": [
+            "a2-03"
+          ],
+          "rank": 2,
+          "top_score": 0.6352662,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.6352662,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.5777161,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.5705949,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.57001877,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.56627667,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.52702653,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.51583445,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.5113151,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.5069933,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.5017965,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 36291,
+          "full_text_search_ns": 9266458
+        },
+        {
+          "id": "q07",
+          "category": "multi_turn",
+          "namespace": "alice",
+          "text": "What breed is Biscuit?",
+          "relevant": [
+            "a2-01"
+          ],
+          "rank": 3,
+          "top_score": 0.70616204,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.70616204,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.7036313,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.6097337,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5505645,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.5429485,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.51120013,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.5016337,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.46524987,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.46082932,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.46079722,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 35167,
+          "full_text_search_ns": 9296875
+        },
+        {
+          "id": "q08",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "Who is teaching me the local language?",
+          "relevant": [
+            "a2-06"
+          ],
+          "rank": 1,
+          "top_score": 0.56789804,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.56789804,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.48067,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.4716514,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-01",
+              "chunk_id": 25,
+              "score": 0.46439457,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4595992,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.4528731,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-06",
+              "chunk_id": 23,
+              "score": 0.45230708,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-04",
+              "chunk_id": 28,
+              "score": 0.45184284,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.45107856,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.45013684,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 35833,
+          "full_text_search_ns": 9663041
+        },
+        {
+          "id": "q09",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "When does the puppy need to see the veterinarian?",
+          "relevant": [
+            "a3-04"
+          ],
+          "rank": 1,
+          "top_score": 0.7226013,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.7226013,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.6499208,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.632622,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.5633731,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.54816914,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.5409905,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.5399976,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.5193995,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.51239467,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.5086708,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 36166,
+          "full_text_search_ns": 12106500
+        },
+        {
+          "id": "q10",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "What food is my sister allergic to?",
+          "relevant": [
+            "a3-03"
+          ],
+          "rank": 1,
+          "top_score": 0.7514101,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.7514101,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.57042897,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.56518,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5469365,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.5404968,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-06",
+              "chunk_id": 30,
+              "score": 0.52754015,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.522147,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.5108515,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.5073096,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.50331014,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 35625,
+          "full_text_search_ns": 9771417
+        },
+        {
+          "id": "q11",
+          "category": "changed_preference",
+          "namespace": "alice",
+          "text": "What diet do I follow these days?",
+          "relevant": [
+            "a3-01"
+          ],
+          "rank": 1,
+          "top_score": 0.68393505,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-01",
+              "chunk_id": 17,
+              "score": 0.68393505,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.62799215,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.62767965,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.5818044,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.57871187,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.5784806,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-08",
+              "chunk_id": 8,
+              "score": 0.5776622,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-06",
+              "chunk_id": 23,
+              "score": 0.5430449,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.5419873,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-08",
+              "chunk_id": 32,
+              "score": 0.5386107,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 35208,
+          "full_text_search_ns": 9401250
+        },
+        {
+          "id": "q12",
+          "category": "changed_preference",
+          "namespace": "alice",
+          "text": "What do I drink in the morning now?",
+          "relevant": [
+            "a3-07"
+          ],
+          "rank": 1,
+          "top_score": 0.75397676,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.75397676,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-08",
+              "chunk_id": 8,
+              "score": 0.67646503,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.5730666,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.56636095,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.56312716,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-04",
+              "chunk_id": 28,
+              "score": 0.55735123,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.5456437,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.53821796,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.52977127,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.52957654,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 34792,
+          "full_text_search_ns": 9646791
+        },
+        {
+          "id": "q13",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "What is the code for my locker at the gym?",
+          "relevant": [
+            "a2-04",
+            "a2-05"
+          ],
+          "rank": 1,
+          "top_score": 0.7717583,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-04",
+              "chunk_id": 13,
+              "score": 0.7717583,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-05",
+              "chunk_id": 14,
+              "score": 0.7424382,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-04",
+              "chunk_id": 28,
+              "score": 0.5142306,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-03",
+              "chunk_id": 27,
+              "score": 0.5027472,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.49383914,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.49006897,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.48386747,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.483442,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.47758165,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.46020162,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 34875,
+          "full_text_search_ns": 12521792
+        },
+        {
+          "id": "q14",
+          "category": "negative",
+          "namespace": "alice",
+          "text": "Which football team do I support?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.554355,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.554355,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-08",
+              "chunk_id": 32,
+              "score": 0.5521121,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-01",
+              "chunk_id": 17,
+              "score": 0.53825563,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.53714764,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.535138,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.5160413,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.51482594,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.5147284,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-02",
+              "chunk_id": 2,
+              "score": 0.5108329,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.5043167,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 35084,
+          "full_text_search_ns": 9118500
+        },
+        {
+          "id": "q15",
+          "category": "negative",
+          "namespace": "alice",
+          "text": "How many children do I have?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.49543738,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.49543738,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-08",
+              "chunk_id": 32,
+              "score": 0.4911211,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-05",
+              "chunk_id": 14,
+              "score": 0.47785866,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-04",
+              "chunk_id": 13,
+              "score": 0.47500983,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.4662683,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.46115953,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.458822,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.45342198,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-14",
+              "chunk_id": 38,
+              "score": 0.44861758,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.44714385,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 35291,
+          "full_text_search_ns": 9649708
+        },
+        {
+          "id": "q16",
+          "category": "namespace",
+          "namespace": "alice",
+          "text": "Where does my brother Daniel live?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.54028213,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.54028213,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.50591815,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.49025822,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.48105574,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.47705978,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.47549912,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.47442806,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.45621458,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.45235705,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.4474344,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 84958,
+          "full_text_search_ns": 9292542
+        },
+        {
+          "id": "q17",
+          "category": "namespace",
+          "namespace": "alice",
+          "text": "What is the name of my cat?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.5776979,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.5776979,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.5725263,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.56215405,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.55381346,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.5367451,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.50119007,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-04",
+              "chunk_id": 13,
+              "score": 0.49400514,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4879149,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.48643184,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.4765789,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 34834,
+          "full_text_search_ns": 9538000
+        },
+        {
+          "id": "q18",
+          "category": "exact",
+          "namespace": "bob",
+          "text": "Garmin Forerunner 265",
+          "relevant": [
+            "b1-04"
+          ],
+          "rank": 1,
+          "top_score": 0.71413463,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.71413463,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-03",
+              "chunk_id": 42,
+              "score": 0.4743495,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.47029328,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.44499826,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.42268306,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.42239565,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.41409528,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.41312355,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.40708494,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.40463746,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 36125,
+          "full_text_search_ns": 9424917
+        },
+        {
+          "id": "q19",
+          "category": "exact",
+          "namespace": "bob",
+          "text": "Kafka to NATS",
+          "relevant": [
+            "b2-02",
+            "b3-02"
+          ],
+          "rank": 1,
+          "top_score": 0.7537459,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.7537459,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-02",
+              "chunk_id": 53,
+              "score": 0.5677556,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.44399762,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.420402,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.41800454,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.4157787,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.41435742,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.41225618,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.4098609,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.40584916,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 36375,
+          "full_text_search_ns": 9228916
+        },
+        {
+          "id": "q20",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "Which race am I preparing for?",
+          "relevant": [
+            "b1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.63703096,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.63703096,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.61578584,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.61554164,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-15",
+              "chunk_id": 71,
+              "score": 0.60146844,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-03",
+              "chunk_id": 42,
+              "score": 0.5906161,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.58098876,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.57742983,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-07",
+              "chunk_id": 63,
+              "score": 0.5772711,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.57607365,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.5705617,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 38917,
+          "full_text_search_ns": 9683042
+        },
+        {
+          "id": "q21",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "What programming language do I use in my job?",
+          "relevant": [
+            "b2-01"
+          ],
+          "rank": 1,
+          "top_score": 0.6775924,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.6775924,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5987179,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.5784509,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.57391894,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.56034565,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.55567396,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-05",
+              "chunk_id": 61,
+              "score": 0.55457914,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.5479334,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.5443895,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.5374862,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 34500,
+          "full_text_search_ns": 9582875
+        },
+        {
+          "id": "q22",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "What did the physiotherapist diagnose?",
+          "relevant": [
+            "b1-05"
+          ],
+          "rank": 1,
+          "top_score": 0.6626247,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-05",
+              "chunk_id": 44,
+              "score": 0.6626247,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.578983,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.56187046,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.53919,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.53081524,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.51693934,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.514058,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-13",
+              "chunk_id": 69,
+              "score": 0.50323296,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.5004543,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.5004035,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 35541,
+          "full_text_search_ns": 12813917
+        },
+        {
+          "id": "q23",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "When is my daughter's birthday?",
+          "relevant": [
+            "b2-04"
+          ],
+          "rank": 1,
+          "top_score": 0.73618984,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.73618984,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.53457624,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.5277777,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5252238,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.5050168,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-07",
+              "chunk_id": 63,
+              "score": 0.50364417,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.49668697,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-09",
+              "chunk_id": 65,
+              "score": 0.49287176,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.48364323,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.48216078,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 34875,
+          "full_text_search_ns": 9835500
+        },
+        {
+          "id": "q24",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "What meal do I enjoy making in the evening?",
+          "relevant": [
+            "b3-03"
+          ],
+          "rank": 1,
+          "top_score": 0.7149498,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-03",
+              "chunk_id": 54,
+              "score": 0.7149498,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.5502249,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-05",
+              "chunk_id": 50,
+              "score": 0.54047966,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.51875585,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.5174457,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-06",
+              "chunk_id": 51,
+              "score": 0.50700366,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.50035244,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.49558747,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-13",
+              "chunk_id": 69,
+              "score": 0.49152946,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.48651537,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 35041,
+          "full_text_search_ns": 9750208
+        },
+        {
+          "id": "q25",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "Who looks after my teeth?",
+          "relevant": [
+            "b3-04"
+          ],
+          "rank": 1,
+          "top_score": 0.7141455,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.7141455,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.5953363,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.518842,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.51353645,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.49535337,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.4936265,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.48177746,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.47441348,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.46962762,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.46265328,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 35375,
+          "full_text_search_ns": 9802667
+        },
+        {
+          "id": "q26",
+          "category": "multi_turn",
+          "namespace": "bob",
+          "text": "How far do I need to be running by August?",
+          "relevant": [
+            "b1-03"
+          ],
+          "rank": 1,
+          "top_score": 0.839211,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-03",
+              "chunk_id": 42,
+              "score": 0.839211,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.60849637,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.58926535,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.5788136,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-15",
+              "chunk_id": 71,
+              "score": 0.57547504,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.56718785,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.5548786,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.54143775,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-12",
+              "chunk_id": 68,
+              "score": 0.5377553,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-07",
+              "chunk_id": 63,
+              "score": 0.5372258,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 36208,
+          "full_text_search_ns": 12275875
+        },
+        {
+          "id": "q27",
+          "category": "multi_turn",
+          "namespace": "bob",
+          "text": "What kind of party does Lena want?",
+          "relevant": [
+            "b2-04"
+          ],
+          "rank": 1,
+          "top_score": 0.70922256,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.70922256,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.52089226,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.5098469,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.4960102,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.49041167,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.4795216,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.476335,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.4680354,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.4658119,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.45943233,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 34291,
+          "full_text_search_ns": 9445250
+        },
+        {
+          "id": "q28",
+          "category": "changed_preference",
+          "namespace": "bob",
+          "text": "Do I want a window or an aisle seat on flights?",
+          "relevant": [
+            "b3-01"
+          ],
+          "rank": 3,
+          "top_score": 0.7541647,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-05",
+              "chunk_id": 50,
+              "score": 0.7541647,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-06",
+              "chunk_id": 51,
+              "score": 0.7424288,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.7410699,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.5457184,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.52906704,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.5275874,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.5156002,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.5074559,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.50146127,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.49850762,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 37792,
+          "full_text_search_ns": 12697334
+        },
+        {
+          "id": "q29",
+          "category": "changed_preference",
+          "namespace": "bob",
+          "text": "Is the message queue migration still happening this quarter?",
+          "relevant": [
+            "b3-02"
+          ],
+          "rank": 1,
+          "top_score": 0.62745905,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-02",
+              "chunk_id": 53,
+              "score": 0.62745905,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.6174142,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.60453206,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.54966044,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.5296663,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.51896906,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.51448184,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.50908697,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.4955555,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.4782855,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 37500,
+          "full_text_search_ns": 9702584
+        },
+        {
+          "id": "q30",
+          "category": "negative",
+          "namespace": "bob",
+          "text": "What is my wife's name?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.5097609,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5097609,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.49332294,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.4918869,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-03",
+              "chunk_id": 54,
+              "score": 0.47557795,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-05",
+              "chunk_id": 61,
+              "score": 0.46937752,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.4642871,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.45950276,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-05",
+              "chunk_id": 44,
+              "score": 0.45653057,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.45535183,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.4538867,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 37209,
+          "full_text_search_ns": 9647667
+        },
+        {
+          "id": "q31",
+          "category": "namespace",
+          "namespace": "bob",
+          "text": "Which medication am I allergic to?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.5568923,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5568923,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.5345054,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.53305864,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.5307381,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-05",
+              "chunk_id": 44,
+              "score": 0.52886665,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.517589,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.5087727,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.507885,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.5069523,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.50531775,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 39458,
+          "full_text_search_ns": 10104750
+        },
+        {
+          "id": "q32",
+          "category": "exact",
+          "namespace": "carol",
+          "text": "St. Michael's Hospital",
+          "relevant": [
+            "c1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.74250305,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.74250305,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.45518154,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.4532982,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.45068678,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.44050032,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.43989533,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-08",
+              "chunk_id": 90,
+              "score": 0.43470994,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.43283212,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.4290235,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.41285425,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 42041,
+          "full_text_search_ns": 9343708
+        },
+        {
+          "id": "q33",
+          "category": "exact",
+          "namespace": "carol",
+          "text": "The Remains of the Day",
+          "relevant": [
+            "c2-04"
+          ],
+          "rank": 1,
+          "top_score": 0.7568146,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.7568146,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.46508867,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-01",
+              "chunk_id": 78,
+              "score": 0.45025325,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.44801447,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.44173336,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.4370721,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.42105767,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.4155578,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-01",
+              "chunk_id": 83,
+              "score": 0.41529542,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.4150514,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 58417,
+          "full_text_search_ns": 10078542
+        },
+        {
+          "id": "q34",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What musical instrument am I learning?",
+          "relevant": [
+            "c1-06"
+          ],
+          "rank": 1,
+          "top_score": 0.73278916,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.73278916,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.5633147,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-08",
+              "chunk_id": 90,
+              "score": 0.53845006,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.5299163,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-15",
+              "chunk_id": 97,
+              "score": 0.52603656,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.5220077,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.51682496,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.50628865,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.50505984,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-09",
+              "chunk_id": 91,
+              "score": 0.5025967,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 36500,
+          "full_text_search_ns": 9405959
+        },
+        {
+          "id": "q35",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What colour am I painting the lounge?",
+          "relevant": [
+            "c1-05"
+          ],
+          "rank": 1,
+          "top_score": 0.68388355,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.68388355,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.5359402,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.5187614,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-02",
+              "chunk_id": 73,
+              "score": 0.51376903,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.509019,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.48784375,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.4775273,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.47012573,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.4660235,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.46518725,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 33791,
+          "full_text_search_ns": 9947083
+        },
+        {
+          "id": "q36",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "Which days do I work overnight?",
+          "relevant": [
+            "c2-01"
+          ],
+          "rank": 1,
+          "top_score": 0.7893887,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c2-01",
+              "chunk_id": 78,
+              "score": 0.7893887,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.6257403,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.62337327,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.61749625,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.6080713,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-01",
+              "chunk_id": 83,
+              "score": 0.5977811,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.57050335,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.5531918,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-03",
+              "chunk_id": 85,
+              "score": 0.54026985,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-06",
+              "chunk_id": 88,
+              "score": 0.5343221,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 43708,
+          "full_text_search_ns": 9725875
+        },
+        {
+          "id": "q37",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "Where do I want to go on vacation?",
+          "relevant": [
+            "c2-02"
+          ],
+          "rank": 1,
+          "top_score": 0.6302786,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.6302786,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.56389594,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.5610765,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.5568383,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-15",
+              "chunk_id": 97,
+              "score": 0.556588,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.54796576,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.539282,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.52795386,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-09",
+              "chunk_id": 91,
+              "score": 0.52353203,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.5204513,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 34292,
+          "full_text_search_ns": 9755584
+        },
+        {
+          "id": "q38",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What antibiotic should doctors avoid giving me?",
+          "relevant": [
+            "c1-03"
+          ],
+          "rank": 1,
+          "top_score": 0.5864792,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-03",
+              "chunk_id": 74,
+              "score": 0.5864792,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.50067246,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.48673433,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.47945577,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.46869582,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.46826392,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.46821827,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-06",
+              "chunk_id": 88,
+              "score": 0.46275654,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.45051187,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.44860786,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 35250,
+          "full_text_search_ns": 11763750
+        },
+        {
+          "id": "q39",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What is my pet's name?",
+          "relevant": [
+            "c1-02"
+          ],
+          "rank": 1,
+          "top_score": 0.6630105,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-02",
+              "chunk_id": 73,
+              "score": 0.6630105,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.4999642,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.4964804,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.49093544,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-03",
+              "chunk_id": 74,
+              "score": 0.48589987,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.48392707,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.48338383,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-11",
+              "chunk_id": 93,
+              "score": 0.47909796,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.47759444,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.47653314,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 42291,
+          "full_text_search_ns": 9660750
+        },
+        {
+          "id": "q40",
+          "category": "negative",
+          "namespace": "carol",
+          "text": "What car do I drive?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.6134378,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.6134378,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-09",
+              "chunk_id": 91,
+              "score": 0.6046379,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.60157704,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.59928113,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.57845616,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.577264,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.57081425,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.57054377,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.5554184,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.5516163,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 34292,
+          "full_text_search_ns": 9624375
+        },
+        {
+          "id": "q41",
+          "category": "namespace",
+          "namespace": "carol",
+          "text": "Who is my manager at Quaybank?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.45275983,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.45275983,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.44133377,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.43298203,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.4286577,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.4276492,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.41634992,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.40610167,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-02",
+              "chunk_id": 73,
+              "score": 0.40390393,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.398177,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.3926912,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 34666,
+          "full_text_search_ns": 9894250
+        }
+      ],
+      "latency_ms": {
+        "full_text_search": {
+          "p50": 9.66075,
+          "p95": 12.521792,
+          "p99": 12.813917
+        },
+        "native_search": {
+          "p50": 0.036125,
+          "p95": 0.084958,
+          "p99": 0.116667
+        }
+      },
+      "engine_stats": {
+        "Events": 96,
+        "Chunks": 97,
+        "Vectors": 97,
+        "Dim": 768,
+        "ProfileID": "nomic-embed-text-v1.5-q8_0",
+        "Backend": "cpu-neon",
+        "BackendReason": "explicitly selected (optimized cpu)",
+        "BackendDevice": "cpu",
+        "IndexDirty": false,
+        "NativeBytes": 329075,
+        "NativeBytesPeak": 329075,
+        "NativeBudget": 2147483648,
+        "NativeAllocs": 34,
+        "SnapshotRebuilds": 4,
+        "Searches": 82,
+        "BackendDispatches": 82,
+        "GPUDispatches": 0,
+        "CPUDispatches": 82,
+        "DBBytes": 479232
+      }
+    },
+    {
+      "requested": "metal",
+      "effective": "metal",
+      "device": "Apple M2",
+      "overall": {
+        "positive_queries": 33,
+        "recall_at_1": 0.9090909090909091,
+        "recall_at_5": 1,
+        "recall_at_10": 1,
+        "mrr": 0.9444444444444444,
+        "no_evidence_queries": 8
+      },
+      "by_category": {
+        "changed_preference": {
+          "positive_queries": 4,
+          "recall_at_1": 0.75,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 0.8333333333333334,
+          "no_evidence_queries": 0
+        },
+        "exact": {
+          "positive_queries": 8,
+          "recall_at_1": 1,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 1,
+          "no_evidence_queries": 0
+        },
+        "multi_turn": {
+          "positive_queries": 4,
+          "recall_at_1": 0.5,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 0.7083333333333333,
+          "no_evidence_queries": 0
+        },
+        "namespace": {
+          "positive_queries": 0,
+          "recall_at_1": 0,
+          "recall_at_5": 0,
+          "recall_at_10": 0,
+          "mrr": 0,
+          "no_evidence_queries": 4
+        },
+        "negative": {
+          "positive_queries": 0,
+          "recall_at_1": 0,
+          "recall_at_5": 0,
+          "recall_at_10": 0,
+          "mrr": 0,
+          "no_evidence_queries": 4
+        },
+        "paraphrase": {
+          "positive_queries": 17,
+          "recall_at_1": 1,
+          "recall_at_5": 1,
+          "recall_at_10": 1,
+          "mrr": 1,
+          "no_evidence_queries": 0
+        }
+      },
+      "cross_namespace_hits": 0,
+      "queries": [
+        {
+          "id": "q01",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "Quaybank",
+          "relevant": [
+            "a1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.65663576,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.65663576,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.49419641,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.44554442,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.43992203,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.4238067,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.41854608,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.41648138,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.41341597,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.40934765,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.40062863,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 858792,
+          "full_text_search_ns": 9101791
+        },
+        {
+          "id": "q02",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "Ricardo Mendes",
+          "relevant": [
+            "a1-07"
+          ],
+          "rank": 1,
+          "top_score": 0.68972516,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.68972516,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.5061472,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.48218393,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.464912,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.46432614,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.4638453,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.45905778,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.44285992,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.43625435,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.4214762,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 222875,
+          "full_text_search_ns": 8551375
+        },
+        {
+          "id": "q03",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "tram 28",
+          "relevant": [
+            "a1-03"
+          ],
+          "rank": 1,
+          "top_score": 0.67654836,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.67654836,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.5751791,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.47607094,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4584311,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-06",
+              "chunk_id": 23,
+              "score": 0.4506842,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.44654948,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.44300354,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.44246247,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.43829763,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-07",
+              "chunk_id": 31,
+              "score": 0.42387384,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 191792,
+          "full_text_search_ns": 9587458
+        },
+        {
+          "id": "q04",
+          "category": "exact",
+          "namespace": "alice",
+          "text": "moliceiro boat in Aveiro",
+          "relevant": [
+            "a3-05"
+          ],
+          "rank": 1,
+          "top_score": 0.569059,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.569059,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.5317689,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.5146293,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4995919,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.49832192,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.489982,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.46894926,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.46687922,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.46085328,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.4498948,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 253875,
+          "full_text_search_ns": 11608458
+        },
+        {
+          "id": "q05",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "Which city did I relocate to for work?",
+          "relevant": [
+            "a1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.69095254,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.69095254,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-02",
+              "chunk_id": 2,
+              "score": 0.63857657,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.6134546,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-01",
+              "chunk_id": 25,
+              "score": 0.55694294,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.546824,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.54593277,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.53461504,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5262617,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.52533203,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.5177282,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 226292,
+          "full_text_search_ns": 10042750
+        },
+        {
+          "id": "q06",
+          "category": "multi_turn",
+          "namespace": "alice",
+          "text": "What is my dog called?",
+          "relevant": [
+            "a2-03"
+          ],
+          "rank": 2,
+          "top_score": 0.6352662,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.6352662,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.5777161,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.5705949,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.57001877,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.56627667,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5270266,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.51583445,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.5113151,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.5069933,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.5017965,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 200542,
+          "full_text_search_ns": 10014000
+        },
+        {
+          "id": "q07",
+          "category": "multi_turn",
+          "namespace": "alice",
+          "text": "What breed is Biscuit?",
+          "relevant": [
+            "a2-01"
+          ],
+          "rank": 3,
+          "top_score": 0.706162,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.706162,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.7036312,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.6097337,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5505645,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.5429485,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.51120013,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.5016337,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.46524984,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.46082935,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.46079725,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 200083,
+          "full_text_search_ns": 9608833
+        },
+        {
+          "id": "q08",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "Who is teaching me the local language?",
+          "relevant": [
+            "a2-06"
+          ],
+          "rank": 1,
+          "top_score": 0.56789804,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.56789804,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.48067003,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.4716514,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-01",
+              "chunk_id": 25,
+              "score": 0.46439463,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4595992,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.45287317,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-06",
+              "chunk_id": 23,
+              "score": 0.45230705,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-04",
+              "chunk_id": 28,
+              "score": 0.45184284,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.45107853,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.4501368,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 200416,
+          "full_text_search_ns": 9995500
+        },
+        {
+          "id": "q09",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "When does the puppy need to see the veterinarian?",
+          "relevant": [
+            "a3-04"
+          ],
+          "rank": 1,
+          "top_score": 0.7226013,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.7226013,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.6499208,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.6326219,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.5633731,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.54816914,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.5409904,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.5399976,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 22,
+              "score": 0.5193995,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.51239467,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.50867075,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 208916,
+          "full_text_search_ns": 13456625
+        },
+        {
+          "id": "q10",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "What food is my sister allergic to?",
+          "relevant": [
+            "a3-03"
+          ],
+          "rank": 1,
+          "top_score": 0.7514101,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.7514101,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.57042897,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.56518,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.5469365,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.5404969,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-06",
+              "chunk_id": 30,
+              "score": 0.52754015,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.522147,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.51085144,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.5073096,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.50331014,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 207792,
+          "full_text_search_ns": 9902750
+        },
+        {
+          "id": "q11",
+          "category": "changed_preference",
+          "namespace": "alice",
+          "text": "What diet do I follow these days?",
+          "relevant": [
+            "a3-01"
+          ],
+          "rank": 1,
+          "top_score": 0.68393505,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-01",
+              "chunk_id": 17,
+              "score": 0.68393505,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.6279921,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.62767965,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.5818044,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.57871187,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.57848054,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-08",
+              "chunk_id": 8,
+              "score": 0.5776622,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-06",
+              "chunk_id": 23,
+              "score": 0.5430449,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.5419873,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-08",
+              "chunk_id": 32,
+              "score": 0.5386107,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 200042,
+          "full_text_search_ns": 9908750
+        },
+        {
+          "id": "q12",
+          "category": "changed_preference",
+          "namespace": "alice",
+          "text": "What do I drink in the morning now?",
+          "relevant": [
+            "a3-07"
+          ],
+          "rank": 1,
+          "top_score": 0.75397676,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a3-07",
+              "chunk_id": 24,
+              "score": 0.75397676,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-08",
+              "chunk_id": 8,
+              "score": 0.67646503,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.5730666,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.566361,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.56312716,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-04",
+              "chunk_id": 28,
+              "score": 0.5573513,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.54564375,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.538218,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.52977127,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.52957654,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 210917,
+          "full_text_search_ns": 10247125
+        },
+        {
+          "id": "q13",
+          "category": "paraphrase",
+          "namespace": "alice",
+          "text": "What is the code for my locker at the gym?",
+          "relevant": [
+            "a2-04",
+            "a2-05"
+          ],
+          "rank": 1,
+          "top_score": 0.7717583,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-04",
+              "chunk_id": 13,
+              "score": 0.7717583,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-05",
+              "chunk_id": 14,
+              "score": 0.74243814,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-04",
+              "chunk_id": 28,
+              "score": 0.5142306,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-03",
+              "chunk_id": 27,
+              "score": 0.5027472,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.49383914,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.49006897,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.48386747,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.48344198,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.47758165,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.46020165,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 178375,
+          "full_text_search_ns": 12717625
+        },
+        {
+          "id": "q14",
+          "category": "negative",
+          "namespace": "alice",
+          "text": "Which football team do I support?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.554355,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.554355,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-08",
+              "chunk_id": 32,
+              "score": 0.5521121,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-01",
+              "chunk_id": 17,
+              "score": 0.5382556,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.5371476,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.53513795,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-02",
+              "chunk_id": 18,
+              "score": 0.5160413,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.51482594,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-06",
+              "chunk_id": 6,
+              "score": 0.5147284,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-02",
+              "chunk_id": 2,
+              "score": 0.5108329,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.5043167,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 186417,
+          "full_text_search_ns": 9956917
+        },
+        {
+          "id": "q15",
+          "category": "negative",
+          "namespace": "alice",
+          "text": "How many children do I have?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.49543738,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a2-07",
+              "chunk_id": 16,
+              "score": 0.49543738,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-08",
+              "chunk_id": 32,
+              "score": 0.49112108,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-05",
+              "chunk_id": 14,
+              "score": 0.47785866,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-04",
+              "chunk_id": 13,
+              "score": 0.4750098,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-06",
+              "chunk_id": 15,
+              "score": 0.4662683,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.46115953,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.45882198,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-02",
+              "chunk_id": 26,
+              "score": 0.453422,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-14",
+              "chunk_id": 38,
+              "score": 0.44861752,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-05",
+              "chunk_id": 5,
+              "score": 0.44714388,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 189584,
+          "full_text_search_ns": 13347750
+        },
+        {
+          "id": "q16",
+          "category": "namespace",
+          "namespace": "alice",
+          "text": "Where does my brother Daniel live?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.5402821,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.5402821,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.50591815,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-01",
+              "chunk_id": 1,
+              "score": 0.49025822,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.4810557,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-03",
+              "chunk_id": 19,
+              "score": 0.47705978,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.4754991,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.47442806,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-15",
+              "chunk_id": 39,
+              "score": 0.45621458,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.45235702,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-05",
+              "chunk_id": 21,
+              "score": 0.44743443,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 247083,
+          "full_text_search_ns": 9795000
+        },
+        {
+          "id": "q17",
+          "category": "namespace",
+          "namespace": "alice",
+          "text": "What is the name of my cat?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.5776979,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "a1-07",
+              "chunk_id": 7,
+              "score": 0.5776979,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a4-10",
+              "chunk_id": 34,
+              "score": 0.5725263,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-02",
+              "chunk_id": 11,
+              "score": 0.5621541,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-03",
+              "chunk_id": 12,
+              "score": 0.55381346,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-01",
+              "chunk_id": 10,
+              "score": 0.5367451,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a3-04",
+              "chunk_id": 20,
+              "score": 0.50119,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a2-04",
+              "chunk_id": 13,
+              "score": 0.49400514,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-09",
+              "chunk_id": 9,
+              "score": 0.4879149,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-04",
+              "chunk_id": 4,
+              "score": 0.48643184,
+              "namespace": "alice"
+            },
+            {
+              "event_id": "a1-03",
+              "chunk_id": 3,
+              "score": 0.47657883,
+              "namespace": "alice"
+            }
+          ],
+          "native_search_ns": 214917,
+          "full_text_search_ns": 9827958
+        },
+        {
+          "id": "q18",
+          "category": "exact",
+          "namespace": "bob",
+          "text": "Garmin Forerunner 265",
+          "relevant": [
+            "b1-04"
+          ],
+          "rank": 1,
+          "top_score": 0.71413463,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.71413463,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-03",
+              "chunk_id": 42,
+              "score": 0.47434947,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.4702933,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.44499823,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.4226831,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.42239565,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.4140953,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.41312355,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.40708494,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.40463746,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 208083,
+          "full_text_search_ns": 9624542
+        },
+        {
+          "id": "q19",
+          "category": "exact",
+          "namespace": "bob",
+          "text": "Kafka to NATS",
+          "relevant": [
+            "b2-02",
+            "b3-02"
+          ],
+          "rank": 1,
+          "top_score": 0.7537458,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.7537458,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-02",
+              "chunk_id": 53,
+              "score": 0.56775564,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.44399762,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.420402,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.41800457,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.41577867,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.41435742,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.41225618,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.40986088,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.40584913,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 211792,
+          "full_text_search_ns": 9776667
+        },
+        {
+          "id": "q20",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "Which race am I preparing for?",
+          "relevant": [
+            "b1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.63703096,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.63703096,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.61578584,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.61554164,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-15",
+              "chunk_id": 71,
+              "score": 0.6014685,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-03",
+              "chunk_id": 42,
+              "score": 0.59061605,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.5809887,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.57742983,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-07",
+              "chunk_id": 63,
+              "score": 0.5772711,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.57607365,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.5705617,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 180666,
+          "full_text_search_ns": 11226875
+        },
+        {
+          "id": "q21",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "What programming language do I use in my job?",
+          "relevant": [
+            "b2-01"
+          ],
+          "rank": 1,
+          "top_score": 0.6775924,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.6775924,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5987179,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.5784509,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.57391894,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.56034565,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.5556739,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-05",
+              "chunk_id": 61,
+              "score": 0.55457914,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.54793334,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.54438955,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.5374862,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 193583,
+          "full_text_search_ns": 10015000
+        },
+        {
+          "id": "q22",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "What did the physiotherapist diagnose?",
+          "relevant": [
+            "b1-05"
+          ],
+          "rank": 1,
+          "top_score": 0.6626248,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-05",
+              "chunk_id": 44,
+              "score": 0.6626248,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.578983,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.56187046,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.53919,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.53081524,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.5169393,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.514058,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-13",
+              "chunk_id": 69,
+              "score": 0.50323296,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.50045425,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.50040346,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 185083,
+          "full_text_search_ns": 13061833
+        },
+        {
+          "id": "q23",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "When is my daughter's birthday?",
+          "relevant": [
+            "b2-04"
+          ],
+          "rank": 1,
+          "top_score": 0.73618984,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.73618984,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.53457624,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.5277777,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5252238,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.5050168,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-07",
+              "chunk_id": 63,
+              "score": 0.5036442,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.496687,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-09",
+              "chunk_id": 65,
+              "score": 0.49287173,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.4836432,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.48216075,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 211583,
+          "full_text_search_ns": 10084208
+        },
+        {
+          "id": "q24",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "What meal do I enjoy making in the evening?",
+          "relevant": [
+            "b3-03"
+          ],
+          "rank": 1,
+          "top_score": 0.7149498,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-03",
+              "chunk_id": 54,
+              "score": 0.7149498,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.5502249,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-05",
+              "chunk_id": 50,
+              "score": 0.54047966,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.51875585,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.5174457,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-06",
+              "chunk_id": 51,
+              "score": 0.50700366,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.50035244,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.4955875,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-13",
+              "chunk_id": 69,
+              "score": 0.4915295,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.4865154,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 207833,
+          "full_text_search_ns": 10230167
+        },
+        {
+          "id": "q25",
+          "category": "paraphrase",
+          "namespace": "bob",
+          "text": "Who looks after my teeth?",
+          "relevant": [
+            "b3-04"
+          ],
+          "rank": 1,
+          "top_score": 0.7141454,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.7141454,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.5953363,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.518842,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.51353645,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.4953534,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.4936265,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.48177746,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.47441345,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.46962762,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.46265328,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 201750,
+          "full_text_search_ns": 9744166
+        },
+        {
+          "id": "q26",
+          "category": "multi_turn",
+          "namespace": "bob",
+          "text": "How far do I need to be running by August?",
+          "relevant": [
+            "b1-03"
+          ],
+          "rank": 1,
+          "top_score": 0.839211,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b1-03",
+              "chunk_id": 42,
+              "score": 0.839211,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.60849637,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.58926535,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.57881355,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-15",
+              "chunk_id": 71,
+              "score": 0.57547504,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.56718785,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.5548786,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.54143775,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-12",
+              "chunk_id": 68,
+              "score": 0.5377553,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-07",
+              "chunk_id": 63,
+              "score": 0.5372258,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 192375,
+          "full_text_search_ns": 12953167
+        },
+        {
+          "id": "q27",
+          "category": "multi_turn",
+          "namespace": "bob",
+          "text": "What kind of party does Lena want?",
+          "relevant": [
+            "b2-04"
+          ],
+          "rank": 1,
+          "top_score": 0.70922256,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.70922256,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.52089226,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.509847,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.49601018,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-05",
+              "chunk_id": 56,
+              "score": 0.49041167,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.47952163,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.47633496,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.46803537,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.46581194,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.45943233,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 202666,
+          "full_text_search_ns": 10037500
+        },
+        {
+          "id": "q28",
+          "category": "changed_preference",
+          "namespace": "bob",
+          "text": "Do I want a window or an aisle seat on flights?",
+          "relevant": [
+            "b3-01"
+          ],
+          "rank": 3,
+          "top_score": 0.75416476,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b2-05",
+              "chunk_id": 50,
+              "score": 0.75416476,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-06",
+              "chunk_id": 51,
+              "score": 0.7424288,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.7410699,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.5457184,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-02",
+              "chunk_id": 41,
+              "score": 0.5290671,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.5275874,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-04",
+              "chunk_id": 60,
+              "score": 0.5156002,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.50745595,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-04",
+              "chunk_id": 43,
+              "score": 0.50146127,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.49850765,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 196166,
+          "full_text_search_ns": 13121458
+        },
+        {
+          "id": "q29",
+          "category": "changed_preference",
+          "namespace": "bob",
+          "text": "Is the message queue migration still happening this quarter?",
+          "relevant": [
+            "b3-02"
+          ],
+          "rank": 1,
+          "top_score": 0.6274591,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-02",
+              "chunk_id": 53,
+              "score": 0.6274591,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.6174141,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-03",
+              "chunk_id": 48,
+              "score": 0.60453206,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.54966044,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.52966636,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-01",
+              "chunk_id": 40,
+              "score": 0.518969,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.51448184,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.50908697,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.4955555,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.47828552,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 188167,
+          "full_text_search_ns": 10260208
+        },
+        {
+          "id": "q30",
+          "category": "negative",
+          "namespace": "bob",
+          "text": "What is my wife's name?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.50976086,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.50976086,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-04",
+              "chunk_id": 49,
+              "score": 0.49332294,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.4918869,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-03",
+              "chunk_id": 54,
+              "score": 0.47557792,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-05",
+              "chunk_id": 61,
+              "score": 0.46937752,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.46428713,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-01",
+              "chunk_id": 46,
+              "score": 0.45950276,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-05",
+              "chunk_id": 44,
+              "score": 0.45653057,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-11",
+              "chunk_id": 67,
+              "score": 0.45535186,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b2-02",
+              "chunk_id": 47,
+              "score": 0.4538867,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 212000,
+          "full_text_search_ns": 10041917
+        },
+        {
+          "id": "q31",
+          "category": "namespace",
+          "namespace": "bob",
+          "text": "Which medication am I allergic to?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.5568923,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "b3-04",
+              "chunk_id": 55,
+              "score": 0.5568923,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-03",
+              "chunk_id": 59,
+              "score": 0.5345055,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-02",
+              "chunk_id": 58,
+              "score": 0.53305864,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-06",
+              "chunk_id": 62,
+              "score": 0.5307381,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-05",
+              "chunk_id": 44,
+              "score": 0.5288667,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-14",
+              "chunk_id": 70,
+              "score": 0.517589,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b3-01",
+              "chunk_id": 52,
+              "score": 0.50877273,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b1-06",
+              "chunk_id": 45,
+              "score": 0.507885,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-08",
+              "chunk_id": 64,
+              "score": 0.5069523,
+              "namespace": "bob"
+            },
+            {
+              "event_id": "b4-10",
+              "chunk_id": 66,
+              "score": 0.50531775,
+              "namespace": "bob"
+            }
+          ],
+          "native_search_ns": 220542,
+          "full_text_search_ns": 9943666
+        },
+        {
+          "id": "q32",
+          "category": "exact",
+          "namespace": "carol",
+          "text": "St. Michael's Hospital",
+          "relevant": [
+            "c1-01"
+          ],
+          "rank": 1,
+          "top_score": 0.74250305,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.74250305,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.45518154,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.45329818,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.45068678,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.44050035,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.43989533,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-08",
+              "chunk_id": 90,
+              "score": 0.43470997,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.43283212,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.4290235,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.41285425,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 192917,
+          "full_text_search_ns": 11095667
+        },
+        {
+          "id": "q33",
+          "category": "exact",
+          "namespace": "carol",
+          "text": "The Remains of the Day",
+          "relevant": [
+            "c2-04"
+          ],
+          "rank": 1,
+          "top_score": 0.7568146,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.7568146,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.4650887,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-01",
+              "chunk_id": 78,
+              "score": 0.4502532,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.44801447,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.44173336,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.4370721,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.42105767,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.41555786,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-01",
+              "chunk_id": 83,
+              "score": 0.4152954,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.41505143,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 187916,
+          "full_text_search_ns": 9752750
+        },
+        {
+          "id": "q34",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What musical instrument am I learning?",
+          "relevant": [
+            "c1-06"
+          ],
+          "rank": 1,
+          "top_score": 0.73278916,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.73278916,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.5633147,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-08",
+              "chunk_id": 90,
+              "score": 0.53845,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.5299163,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-15",
+              "chunk_id": 97,
+              "score": 0.5260365,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.5220077,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.51682496,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.50628865,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.50505984,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-09",
+              "chunk_id": 91,
+              "score": 0.5025967,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 189250,
+          "full_text_search_ns": 9897417
+        },
+        {
+          "id": "q35",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What colour am I painting the lounge?",
+          "relevant": [
+            "c1-05"
+          ],
+          "rank": 1,
+          "top_score": 0.68388355,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.68388355,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.5359402,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.51876134,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-02",
+              "chunk_id": 73,
+              "score": 0.513769,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.50901896,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.4878438,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.47752726,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.47012573,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.4660235,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.46518725,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 216083,
+          "full_text_search_ns": 10325333
+        },
+        {
+          "id": "q36",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "Which days do I work overnight?",
+          "relevant": [
+            "c2-01"
+          ],
+          "rank": 1,
+          "top_score": 0.7893887,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c2-01",
+              "chunk_id": 78,
+              "score": 0.7893887,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.6257403,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.62337327,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.61749625,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.6080714,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-01",
+              "chunk_id": 83,
+              "score": 0.5977811,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.57050335,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.5531918,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-03",
+              "chunk_id": 85,
+              "score": 0.54026985,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-06",
+              "chunk_id": 88,
+              "score": 0.53432214,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 206333,
+          "full_text_search_ns": 9994792
+        },
+        {
+          "id": "q37",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "Where do I want to go on vacation?",
+          "relevant": [
+            "c2-02"
+          ],
+          "rank": 1,
+          "top_score": 0.6302785,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.6302785,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.56389594,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.5610766,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.5568382,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-15",
+              "chunk_id": 97,
+              "score": 0.55658793,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.54796576,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.5392821,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.52795386,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-09",
+              "chunk_id": 91,
+              "score": 0.52353203,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.5204513,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 181375,
+          "full_text_search_ns": 10260542
+        },
+        {
+          "id": "q38",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What antibiotic should doctors avoid giving me?",
+          "relevant": [
+            "c1-03"
+          ],
+          "rank": 1,
+          "top_score": 0.5864792,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-03",
+              "chunk_id": 74,
+              "score": 0.5864792,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.50067246,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.48673436,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.47945577,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.46869588,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.46826398,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.4682183,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-06",
+              "chunk_id": 88,
+              "score": 0.46275654,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.45051187,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.44860786,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 200583,
+          "full_text_search_ns": 10303542
+        },
+        {
+          "id": "q39",
+          "category": "paraphrase",
+          "namespace": "carol",
+          "text": "What is my pet's name?",
+          "relevant": [
+            "c1-02"
+          ],
+          "rank": 1,
+          "top_score": 0.6630105,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-02",
+              "chunk_id": 73,
+              "score": 0.6630105,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.49996418,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.4964804,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.49093544,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-03",
+              "chunk_id": 74,
+              "score": 0.4858998,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.48392704,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.48338383,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-11",
+              "chunk_id": 93,
+              "score": 0.47909793,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.47759444,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.47653311,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 204416,
+          "full_text_search_ns": 10165875
+        },
+        {
+          "id": "q40",
+          "category": "negative",
+          "namespace": "carol",
+          "text": "What car do I drive?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.61343783,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.61343783,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-09",
+              "chunk_id": 91,
+              "score": 0.6046379,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.6015771,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.59928113,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-14",
+              "chunk_id": 96,
+              "score": 0.57845616,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-04",
+              "chunk_id": 75,
+              "score": 0.577264,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-10",
+              "chunk_id": 92,
+              "score": 0.57081425,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-02",
+              "chunk_id": 79,
+              "score": 0.57054377,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.55541843,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-05",
+              "chunk_id": 82,
+              "score": 0.5516163,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 206417,
+          "full_text_search_ns": 9759125
+        },
+        {
+          "id": "q41",
+          "category": "namespace",
+          "namespace": "carol",
+          "text": "Who is my manager at Quaybank?",
+          "relevant": [],
+          "rank": 0,
+          "top_score": 0.45275983,
+          "cross_namespace_hits": 0,
+          "hits": [
+            {
+              "event_id": "c1-01",
+              "chunk_id": 72,
+              "score": 0.45275983,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-13",
+              "chunk_id": 95,
+              "score": 0.44133383,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-03",
+              "chunk_id": 80,
+              "score": 0.43298203,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-04",
+              "chunk_id": 86,
+              "score": 0.4286577,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c2-04",
+              "chunk_id": 81,
+              "score": 0.4276492,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-02",
+              "chunk_id": 84,
+              "score": 0.41634995,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c3-12",
+              "chunk_id": 94,
+              "score": 0.4061017,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-02",
+              "chunk_id": 73,
+              "score": 0.4039039,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-05",
+              "chunk_id": 76,
+              "score": 0.398177,
+              "namespace": "carol"
+            },
+            {
+              "event_id": "c1-06",
+              "chunk_id": 77,
+              "score": 0.39269122,
+              "namespace": "carol"
+            }
+          ],
+          "native_search_ns": 205625,
+          "full_text_search_ns": 10194625
+        }
+      ],
+      "latency_ms": {
+        "full_text_search": {
+          "p50": 10.0375,
+          "p95": 13.121458,
+          "p99": 13.456625
+        },
+        "native_search": {
+          "p50": 0.202666,
+          "p95": 0.247083,
+          "p99": 0.858792
+        }
+      },
+      "engine_stats": {
+        "Events": 96,
+        "Chunks": 97,
+        "Vectors": 97,
+        "Dim": 768,
+        "ProfileID": "nomic-embed-text-v1.5-q8_0",
+        "Backend": "metal",
+        "BackendReason": "explicitly selected (metal)",
+        "BackendDevice": "Apple M2",
+        "IndexDirty": false,
+        "NativeBytes": 329075,
+        "NativeBytesPeak": 329075,
+        "NativeBudget": 2147483648,
+        "NativeAllocs": 34,
+        "SnapshotRebuilds": 4,
+        "Searches": 82,
+        "BackendDispatches": 82,
+        "GPUDispatches": 82,
+        "CPUDispatches": 0,
+        "DBBytes": 479232
+      }
+    }
+  ],
+  "backend_parity": [
+    {
+      "pair": "cpu-neon vs metal",
+      "max_abs_score_diff": 1.1920928955078125e-7,
+      "identical_topk_lists": 41,
+      "tie_only_reorders": 0,
+      "mismatches": 0,
+      "metrics_equal": true
+    }
+  ],
+  "quality_gate": {
+    "note": "diagnostic target on a small synthetic fixture; dense-only, no reranker; not RAW-RAG equivalence",
+    "pass": true,
+    "recall_at_10_target": 0.8
+  }
+}
