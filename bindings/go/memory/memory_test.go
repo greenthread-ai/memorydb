@@ -1,0 +1,189 @@
+package memory
+
+import (
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const testDim = 8
+
+func testProfile() *Profile {
+	return &Profile{ID: "p1", Dim: testDim, Provider: "synthetic", Model: "m", Revision: "1",
+		Tokenizer: "t", Normalization: "l2-fp32"}
+}
+
+func openTest(t *testing.T, b Backend) *DB {
+	t.Helper()
+	db, err := Open(Options{Path: filepath.Join(t.TempDir(), "m.db"), Backend: b, Profile: testProfile()})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func vec(seed int) []float32 {
+	v := make([]float32, testDim)
+	for i := range v {
+		v[i] = float32(math.Sin(float64(seed*testDim + i + 1)))
+	}
+	return v
+}
+
+func event(ns, id string, seed int) Event {
+	text := []byte("héllo wörld, raw text")
+	return Event{Namespace: ns, EventID: id, ConversationID: "c", Ordinal: int64(seed), Role: "user",
+		Text: text, CreatedAtMs: 1, Tokenizer: "t", ProfileID: "p1",
+		Chunks: []Chunk{{0, 6, 2, vec(seed)}, {7, uint32(len(text)), 3, vec(seed + 1000)}}}
+}
+
+func backends(t *testing.T) []Backend {
+	bs := []Backend{BackendCPURef, BackendCPU, BackendAuto}
+	if db, err := Open(Options{Path: filepath.Join(t.TempDir(), "probe.db"), Backend: BackendMetal, Profile: testProfile()}); err == nil {
+		db.Close()
+		bs = append(bs, BackendMetal)
+	}
+	return bs
+}
+
+func TestRoundTrip(t *testing.T) {
+	for _, b := range backends(t) {
+		db := openTest(t, b)
+		res, err := db.Append([]Event{event("ns", "e1", 1), event("ns", "e2", 2), event("other", "e1", 3)})
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if len(res) != 3 || res[0].ChunkCount != 2 || res[0].Replayed {
+			t.Fatalf("bad results %+v", res)
+		}
+		r, err := db.Search(SearchRequest{Namespace: "ns", Query: vec(1001), TopK: 10})
+		if err != nil {
+			t.Fatalf("search: %v", err)
+		}
+		if len(r.Hits) != 4 || r.Eligible != 4 {
+			t.Fatalf("hits=%d eligible=%d", len(r.Hits), r.Eligible)
+		}
+		h := r.Hits[0]
+		if h.ChunkID != res[0].FirstChunkID+1 || h.EventID != "e1" || h.Namespace != "ns" || string(h.Span) != "wörld, raw text" {
+			t.Fatalf("bad top hit %+v", h)
+		}
+		if math.Abs(float64(h.Score)-1) > 1e-5 {
+			t.Fatalf("score %v", h.Score)
+		}
+		for _, h := range r.Hits {
+			if h.Namespace != "ns" {
+				t.Fatalf("namespace leak: %+v", h)
+			}
+		}
+		// Replay and conflict.
+		again, err := db.Append([]Event{event("ns", "e1", 1)})
+		if err != nil || !again[0].Replayed || again[0].EventPK != res[0].EventPK {
+			t.Fatalf("replay: %v %+v", err, again)
+		}
+		bad := event("ns", "e1", 1)
+		bad.Text = []byte("héllo wörld, RAW text")
+		if _, err := db.Append([]Event{bad}); StatusOf(err) != StatusConflict {
+			t.Fatalf("want conflict, got %v", err)
+		}
+		if err := db.Delete("ns", "e2"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Delete("ns", "e2"); StatusOf(err) != StatusNotFound {
+			t.Fatalf("want not found, got %v", err)
+		}
+		st, err := db.Stats()
+		if err != nil || st.Events != 2 || st.Vectors != 4 || st.Dim != testDim {
+			t.Fatalf("stats %v %+v", err, st)
+		}
+		t.Logf("backend=%s effective=%s reason=%q", st.Backend, r.Backend, st.BackendReason)
+	}
+}
+
+func TestValidation(t *testing.T) {
+	db := openTest(t, BackendCPU)
+	cases := []func() error{
+		func() error { _, err := db.Search(SearchRequest{Namespace: "ns", Query: vec(1), TopK: 0}); return err },
+		func() error {
+			_, err := db.Search(SearchRequest{Namespace: "ns", Query: vec(1), TopK: 101})
+			return err
+		},
+		func() error { _, err := db.Search(SearchRequest{Namespace: "", Query: vec(1), TopK: 1}); return err },
+		func() error {
+			_, err := db.Search(SearchRequest{Namespace: "n\x00s", Query: vec(1), TopK: 1})
+			return err
+		},
+		func() error {
+			_, err := db.Search(SearchRequest{Namespace: "ns", Query: vec(1)[:3], TopK: 1})
+			return err
+		},
+		func() error {
+			e := event("ns", "x", 1)
+			e.Chunks[0].Vector = vec(1)[:3]
+			_, err := db.Append([]Event{e})
+			return err
+		},
+		func() error {
+			e := event("ns", "x", 1)
+			e.Chunks[0].Vector = make([]float32, testDim)
+			_, err := db.Append([]Event{e})
+			return err
+		},
+		func() error {
+			e := event("ns", "x", 1)
+			e.Text = []byte{0xff}
+			_, err := db.Append([]Event{e})
+			return err
+		},
+		func() error { _, err := db.Append(nil); return err },
+	}
+	for i, c := range cases {
+		if st := StatusOf(c()); st != StatusInvalid {
+			t.Errorf("case %d: want INVALID, got %s", i, st)
+		}
+	}
+}
+
+func TestBudgetAndBackupAndClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "b.db")
+	db, err := Open(Options{Path: path, Backend: BackendCPU, Profile: testProfile(), MaxNativeBytes: 64 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evs []Event
+	for i := 0; i < 2000; i++ {
+		e := event("ns", "e"+string(rune('a'+i%26))+string(rune('a'+i/26%26))+string(rune('a'+i/676)), i)
+		evs = append(evs, e)
+	}
+	if _, err := db.Append(evs); StatusOf(err) != StatusResource {
+		t.Fatalf("want RESOURCE, got %v", err)
+	}
+	if _, err := db.Append(evs[:2]); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "backup.db")
+	if err := db.Backup(dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Backup(dest); StatusOf(err) != StatusConflict {
+		t.Fatalf("want conflict, got %v", err)
+	}
+	db.Close()
+	if _, err := db.Stats(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("want closed, got %v", err)
+	}
+	if _, err := os.Stat(dest); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(Options{Path: dest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	st, _ := b.Stats()
+	if st.Events != 2 || st.ProfileID != "p1" {
+		t.Fatalf("backup stats %+v", st)
+	}
+}

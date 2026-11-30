@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,15 +78,47 @@ TESTS := test_core test_parity
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools
+
+GO      ?= go
+GOPKG   := github.com/nickglynn/memorydb
+TOOLS   := $(CURDIR)/tools/bin
+# Pinned code-generation tools (installed into tools/bin by `make tools`).
+BUF_VERSION                := v1.75.0
+PROTOC_GEN_GO_VERSION      := v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION := v1.6.2
+# Forces a relink of Go binaries/tests whenever libmemory.a changes.
+GO_LDFLAGS = -X $(GOPKG)/bindings/go/memory.nativeBuildID=$$(shasum -a 256 build/release/libmemory.a | cut -c1-16)
 
 all: build
 
-build: build/release/libmemory.a
+build: build/release/libmemory.a go-build
 
-test: $(addprefix build/test/,$(TESTS))
+go-build: build/release/libmemory.a
+	@mkdir -p bin
+	$(GO) build -ldflags "$(GO_LDFLAGS)" -o bin/ ./cmd/...
+
+go-test: build/release/libmemory.a
+	$(GO) vet ./...
+	$(GO) test -count=1 -ldflags "$(GO_LDFLAGS)" ./...
+
+tools:
+	GOBIN=$(TOOLS) GOFLAGS= $(GO) install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+	GOBIN=$(TOOLS) GOFLAGS= $(GO) install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
+	GOBIN=$(TOOLS) GOFLAGS= $(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+
+# Regenerates proto/memory/v1/*.pb.go (committed). Needs network once for tools.
+proto: tools
+	$(TOOLS)/buf lint
+	PATH=$(TOOLS):$$PATH $(TOOLS)/buf generate
+
+test: $(addprefix build/test/,$(TESTS)) go-test smoke
 	./build/test/test_core
 	./build/test/test_parity
+
+# Real binaries: HTTP round trip, SIGTERM drain, CLI lock, loopback enforcement.
+smoke: go-build
+	MEMORY_BACKEND=cpu ./scripts/smoke.sh
 
 # Requires Metal hardware; fails clearly (never silently passes) without it.
 test-metal: build/test/test_metal build/test/test_parity
@@ -127,4 +159,4 @@ doctor:
 	@echo "== sqlite: $$(head -1 third_party/sqlite/VERSION)"
 
 clean:
-	rm -rf build
+	rm -rf build bin

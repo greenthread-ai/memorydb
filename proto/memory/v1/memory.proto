@@ -1,0 +1,171 @@
+// MemoryDB V0 API. HTTP endpoints accept and return the protojson encoding
+// of the same messages, so HTTP and gRPC share one schema and one service.
+syntax = "proto3";
+
+package memory.v1;
+
+option go_package = "github.com/nickglynn/memorydb/proto/memory/v1;memoryv1";
+
+service MemoryService {
+  // Atomically appends a batch of events in one namespace.
+  rpc Append(AppendRequest) returns (AppendResponse);
+  // Exact dense retrieval within one namespace.
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // Deletes an event with its chunks and vectors (logical deletion only).
+  rpc DeleteEvent(DeleteEventRequest) returns (DeleteEventResponse);
+  rpc Stats(StatsRequest) returns (StatsResponse);
+  // Writes a consistent snapshot into the server-configured backup directory
+  // (MEMORY_BACKUP_DIR). Clients cannot choose filesystem paths.
+  rpc Backup(BackupRequest) returns (BackupResponse);
+}
+
+// A chunk of an event: a byte range of the original text plus its vector.
+message Chunk {
+  uint32 byte_start = 1;
+  uint32 byte_end = 2;
+  uint32 token_count = 3;
+  repeated float vector = 4;
+}
+
+message Event {
+  string event_id = 1;
+  string conversation_id = 2;
+  int64 ordinal = 3;
+  string role = 4;
+  // Exact original UTF-8 text; never rewritten.
+  string text = 5;
+  // UTC milliseconds since epoch. If unset the server uses the current time;
+  // set it explicitly for idempotent retries.
+  optional int64 created_at_ms = 6;
+  // Optional JSON object, stored verbatim.
+  string metadata_json = 7;
+  // Precomputed chunks + vectors (deterministic mode). If empty, the server
+  // chunks and embeds the text with the configured provider.
+  repeated Chunk chunks = 8;
+  // Tokenizer version that produced token_count (precomputed mode).
+  string tokenizer = 9;
+}
+
+message AppendRequest {
+  string request_id = 1;
+  string namespace = 2;
+  repeated Event events = 3;
+  // Embedding profile of precomputed vectors; must match the database.
+  string profile_id = 4;
+}
+
+message AppendResult {
+  string event_id = 1;
+  int64 event_pk = 2;
+  repeated int64 chunk_ids = 3;
+  bool replayed = 4;
+}
+
+message AppendResponse {
+  repeated AppendResult results = 1;
+  string profile_id = 2;
+}
+
+message Vector {
+  repeated float values = 1;
+}
+
+message SearchRequest {
+  string request_id = 1;
+  string namespace = 2;
+  optional string conversation_id = 3;
+  oneof query {
+    string text = 4;
+    Vector vector = 5;
+  }
+  // 1..100
+  uint32 top_k = 6;
+}
+
+message Hit {
+  int64 chunk_id = 1;
+  int64 event_pk = 2;
+  string event_id = 3;
+  string namespace = 4;
+  string conversation_id = 5;
+  string role = 6;
+  int64 ordinal = 7;
+  int64 created_at_ms = 8;
+  uint32 byte_start = 9;
+  uint32 byte_end = 10;
+  // Raw source span text[byte_start:byte_end].
+  string text = 11;
+  // Dot product of normalized vectors; not a probability.
+  float score = 12;
+}
+
+message Timings {
+  uint64 total_ns = 1;
+  uint64 embed_ns = 2;
+  uint64 native_ns = 3;
+  uint64 score_ns = 4;
+  uint64 dispatch_ns = 5;
+  uint64 sync_ns = 6;
+  uint64 topk_ns = 7;
+  uint64 hydrate_ns = 8;
+  uint64 rebuild_ns = 9;
+  uint64 gpu_ns = 10;
+}
+
+message SearchResponse {
+  repeated Hit hits = 1;
+  uint64 eligible = 2;
+  // Effective backend that scored this query.
+  string backend = 3;
+  string profile_id = 4;
+  Timings timings = 5;
+}
+
+message DeleteEventRequest {
+  string request_id = 1;
+  string namespace = 2;
+  string event_id = 3;
+}
+
+message DeleteEventResponse {}
+
+message StatsRequest {}
+
+message StatsResponse {
+  uint64 events = 1;
+  uint64 chunks = 2;
+  uint64 vectors = 3;
+  uint32 dim = 4;
+  string profile_id = 5;
+  string backend = 6;
+  string backend_reason = 7;
+  string backend_device = 8;
+  bool index_dirty = 9;
+  uint64 native_bytes = 10;
+  uint64 native_bytes_peak = 11;
+  uint64 native_bytes_budget = 12;
+  uint64 native_allocs = 13;
+  uint64 snapshot_rebuilds = 14;
+  uint64 searches = 15;
+  uint64 backend_dispatches = 16;
+  uint64 gpu_dispatches = 17;
+  uint64 cpu_dispatches = 18;
+  uint64 db_bytes = 19;
+  uint32 abi_version = 20;
+}
+
+message BackupRequest {
+  string request_id = 1;
+}
+
+message BackupResponse {
+  // File name created inside the server's backup directory.
+  string file_name = 1;
+}
+
+// One line of `memoryctl ingest` JSONL input.
+message EventRecord {
+  string namespace = 1;
+  string profile_id = 2;
+  Event event = 3;
+}

@@ -1,0 +1,452 @@
+// Package service holds the business logic shared by HTTP, gRPC and the
+// CLI: validation, provider orchestration, bounded admission and the call
+// into the native engine. Transports only decode, call and encode.
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/nickglynn/memorydb/internal/embed"
+	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+)
+
+// MaxEventsPerAppend bounds one Append batch.
+const MaxEventsPerAppend = 10000
+
+// Options configures a Service.
+type Options struct {
+	Embedder    embed.Embedder // nil = precomputed vectors only
+	Logger      *slog.Logger
+	MaxInFlight int    // concurrent native calls admitted
+	MaxQueue    int    // callers allowed to wait for a slot
+	BackupDir   string // "" disables the Backup RPC
+	Now         func() time.Time
+}
+
+// Service is safe for concurrent use.
+type Service struct {
+	db       *memory.DB
+	emb      embed.Embedder
+	log      *slog.Logger
+	sem      chan struct{}
+	waiting  atomic.Int64
+	maxQueue int64
+	draining atomic.Bool
+	inflight sync.WaitGroup
+	mu       sync.Mutex // guards inflight.Add against Drain
+	backup   string
+	now      func() time.Time
+}
+
+// New wraps an open database.
+func New(db *memory.DB, o Options) *Service {
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	if o.MaxInFlight <= 0 {
+		o.MaxInFlight = 4
+	}
+	if o.MaxQueue < 0 {
+		o.MaxQueue = 0
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Service{db: db, emb: o.Embedder, log: o.Logger, sem: make(chan struct{}, o.MaxInFlight),
+		maxQueue: int64(o.MaxQueue), backup: o.BackupDir, now: o.Now}
+}
+
+// admit applies bounded admission: at most MaxInFlight concurrent calls and
+// MaxQueue waiters; anything beyond is rejected with RESOURCE_EXHAUSTED.
+func (s *Service) admit(ctx context.Context) (func(), error) {
+	s.mu.Lock()
+	if s.draining.Load() {
+		s.mu.Unlock()
+		return nil, errf(KindUnavailable, "server is shutting down")
+	}
+	s.inflight.Add(1)
+	s.mu.Unlock()
+	done := func() { s.inflight.Done() }
+	select {
+	case s.sem <- struct{}{}:
+	default:
+		if s.waiting.Add(1) > s.maxQueue {
+			s.waiting.Add(-1)
+			done()
+			return nil, errf(KindResource, "too many concurrent requests")
+		}
+		select {
+		case s.sem <- struct{}{}:
+			s.waiting.Add(-1)
+		case <-ctx.Done():
+			s.waiting.Add(-1)
+			done()
+			return nil, Classify(ctx.Err())
+		}
+	}
+	return func() { <-s.sem; done() }, nil
+}
+
+// Drain stops admission and waits for in-flight calls (or ctx expiry).
+func (s *Service) Drain(ctx context.Context) error {
+	s.mu.Lock()
+	s.draining.Store(true)
+	s.mu.Unlock()
+	ch := make(chan struct{})
+	go func() { s.inflight.Wait(); close(ch) }()
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Ready reports whether storage and the configured backend are usable.
+func (s *Service) Ready(ctx context.Context) error {
+	if s.draining.Load() {
+		return errf(KindUnavailable, "draining")
+	}
+	if _, err := s.db.Stats(); err != nil {
+		return Classify(err)
+	}
+	return nil
+}
+
+// observe logs one operation without request content.
+func (s *Service) observe(op, reqID string, start time.Time, err error, attrs ...any) {
+	lvl := slog.LevelInfo
+	code := "OK"
+	if err != nil {
+		code = KindOf(err).String()
+		if KindOf(err) == KindInternal {
+			lvl = slog.LevelError
+		} else {
+			lvl = slog.LevelWarn
+		}
+	}
+	base := []any{"op", op, "request_id", reqID, "code", code,
+		"duration_ms", float64(time.Since(start).Microseconds()) / 1000}
+	s.log.Log(context.Background(), lvl, "request", append(base, attrs...)...)
+}
+
+func checkID(field, v string) error {
+	if v == "" {
+		return errf(KindInvalid, "%s is required", field)
+	}
+	if len(v) > memory.MaxIDBytes || !utf8.ValidString(v) {
+		return errf(KindInvalid, "%s must be 1..%d bytes of valid UTF-8", field, memory.MaxIDBytes)
+	}
+	return nil
+}
+
+// Append validates, optionally chunks+embeds (before the transaction) and
+// appends a batch atomically.
+func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.AppendResponse, err error) {
+	start := time.Now()
+	defer func() {
+		err = Classify(err)
+		s.observe("Append", req.GetRequestId(), start, err, "events", len(req.GetEvents()))
+	}()
+	if err := checkID("namespace", req.GetNamespace()); err != nil {
+		return nil, err
+	}
+	if n := len(req.GetEvents()); n == 0 || n > MaxEventsPerAppend {
+		return nil, errf(KindInvalid, "events must contain 1..%d events", MaxEventsPerAppend)
+	}
+	st, err := s.db.Stats()
+	if err != nil {
+		return nil, err
+	}
+	if st.ProfileID == "" {
+		return nil, errf(KindInvalid, "database has no embedding profile (set MEMORY_EMBED_DIM)")
+	}
+	profile := req.GetProfileId()
+	if profile == "" {
+		profile = st.ProfileID
+	}
+	if profile != st.ProfileID {
+		return nil, errf(KindInvalid, "profile_id %q does not match database profile %q", profile, st.ProfileID)
+	}
+	nowMs := s.now().UnixMilli()
+	evs := make([]memory.Event, len(req.GetEvents()))
+	for i, e := range req.GetEvents() {
+		if err := checkID("event_id", e.GetEventId()); err != nil {
+			return nil, errf(KindInvalid, "event %d: %v", i, err.(*Error).Msg)
+		}
+		if err := checkID("conversation_id", e.GetConversationId()); err != nil {
+			return nil, errf(KindInvalid, "event %d: %v", i, err.(*Error).Msg)
+		}
+		if err := checkID("role", e.GetRole()); err != nil {
+			return nil, errf(KindInvalid, "event %d: %v", i, err.(*Error).Msg)
+		}
+		if len(e.GetText()) > memory.MaxTextBytes {
+			return nil, errf(KindInvalid, "event %d: text exceeds %d bytes", i, memory.MaxTextBytes)
+		}
+		if m := e.GetMetadataJson(); m != "" && (len(m) > memory.MaxMetadataBytes || !json.Valid([]byte(m))) {
+			return nil, errf(KindInvalid, "event %d: metadata_json must be valid JSON <= %d bytes", i, memory.MaxMetadataBytes)
+		}
+		created := nowMs
+		if e.CreatedAtMs != nil {
+			created = e.GetCreatedAtMs()
+		}
+		ev := memory.Event{
+			Namespace: req.GetNamespace(), EventID: e.GetEventId(), ConversationID: e.GetConversationId(),
+			Ordinal: e.GetOrdinal(), Role: e.GetRole(), Text: []byte(e.GetText()), CreatedAtMs: created,
+			Tokenizer: e.GetTokenizer(), ProfileID: profile,
+		}
+		if m := e.GetMetadataJson(); m != "" {
+			ev.Metadata = []byte(m)
+		}
+		if len(e.GetChunks()) > memory.MaxChunksPerEvent {
+			return nil, errf(KindInvalid, "event %d: too many chunks", i)
+		}
+		for j, c := range e.GetChunks() {
+			if uint32(len(c.GetVector())) != st.Dim {
+				return nil, errf(KindInvalid, "event %d chunk %d: vector has %d dims, profile has %d", i, j, len(c.GetVector()), st.Dim)
+			}
+			ev.Chunks = append(ev.Chunks, memory.Chunk{ByteStart: c.GetByteStart(), ByteEnd: c.GetByteEnd(),
+				TokenCount: c.GetTokenCount(), Vector: c.GetVector()})
+		}
+		if len(ev.Chunks) > 0 && ev.Tokenizer == "" {
+			ev.Tokenizer = "external"
+		}
+		evs[i] = ev
+	}
+	if err := s.embedEvents(ctx, evs, st.Dim); err != nil {
+		return nil, err
+	}
+	release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil { // checked before native dispatch
+		return nil, err
+	}
+	res, err := s.db.Append(evs)
+	if err != nil {
+		return nil, err
+	}
+	out := &pb.AppendResponse{ProfileId: profile}
+	for i, r := range res {
+		out.Results = append(out.Results, &pb.AppendResult{EventId: evs[i].EventID, EventPk: r.EventPK,
+			ChunkIds: r.ChunkIDs(), Replayed: r.Replayed})
+	}
+	return out, nil
+}
+
+// embedEvents chunks and embeds events that have text but no precomputed
+// chunks, using the configured provider. Runs before the transaction.
+func (s *Service) embedEvents(ctx context.Context, evs []memory.Event, dim uint32) error {
+	var texts []string
+	type ref struct{ ev, ch int }
+	var refs []ref
+	for i := range evs {
+		if len(evs[i].Chunks) > 0 || len(evs[i].Text) == 0 {
+			continue
+		}
+		if s.emb == nil {
+			return errf(KindUnavailable, "event %d has no chunks and no embedding provider is configured (MEMORY_EMBED_PROVIDER)", i)
+		}
+		spans, err := s.emb.Chunk(ctx, string(evs[i].Text), memory.MaxChunkTokens)
+		if err != nil {
+			return providerErr(err)
+		}
+		evs[i].Tokenizer = s.emb.Tokenizer()
+		for _, sp := range spans {
+			evs[i].Chunks = append(evs[i].Chunks, memory.Chunk{ByteStart: sp.Start, ByteEnd: sp.End, TokenCount: sp.Tokens})
+			refs = append(refs, ref{i, len(evs[i].Chunks) - 1})
+			texts = append(texts, string(evs[i].Text[sp.Start:sp.End]))
+		}
+	}
+	if len(texts) == 0 {
+		return nil
+	}
+	vecs, err := s.emb.Embed(ctx, embed.Document, texts)
+	if err != nil {
+		return providerErr(err)
+	}
+	if len(vecs) != len(texts) {
+		return errf(KindUnavailable, "embedding provider returned %d vectors for %d inputs", len(vecs), len(texts))
+	}
+	for k, r := range refs {
+		if uint32(len(vecs[k])) != dim {
+			return errf(KindUnavailable, "embedding provider returned dim %d, profile has %d", len(vecs[k]), dim)
+		}
+		evs[r.ev].Chunks[r.ch].Vector = vecs[k]
+	}
+	return nil
+}
+
+// providerErr classifies embedding-provider failures as UNAVAILABLE unless
+// they are already classified (or a deadline/cancellation).
+func providerErr(err error) error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	if k := KindOf(err); k == KindDeadline || k == KindCanceled {
+		return Classify(err)
+	}
+	return errf(KindUnavailable, "embedding provider: %v", err)
+}
+
+// Search runs an exact search with a vector or text query.
+func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.SearchResponse, err error) {
+	start := time.Now()
+	defer func() {
+		err = Classify(err)
+		s.observe("Search", req.GetRequestId(), start, err, "top_k", req.GetTopK())
+	}()
+	if err := checkID("namespace", req.GetNamespace()); err != nil {
+		return nil, err
+	}
+	if req.ConversationId != nil {
+		if err := checkID("conversation_id", req.GetConversationId()); err != nil {
+			return nil, err
+		}
+	}
+	if k := req.GetTopK(); k < 1 || k > uint32(memory.MaxTopK) {
+		return nil, errf(KindInvalid, "top_k must be in 1..%d", memory.MaxTopK)
+	}
+	var q []float32
+	var embedNs time.Duration
+	switch v := req.GetQuery().(type) {
+	case *pb.SearchRequest_Vector:
+		q = v.Vector.GetValues()
+		if len(q) == 0 || len(q) > memory.MaxDim {
+			return nil, errf(KindInvalid, "query vector must have 1..%d values", memory.MaxDim)
+		}
+	case *pb.SearchRequest_Text:
+		if v.Text == "" {
+			return nil, errf(KindInvalid, "query text is empty")
+		}
+		if s.emb == nil {
+			return nil, errf(KindUnavailable, "text queries require an embedding provider (MEMORY_EMBED_PROVIDER)")
+		}
+		t0 := time.Now()
+		vecs, err := s.emb.Embed(ctx, embed.Query, []string{v.Text})
+		if err != nil {
+			return nil, providerErr(err)
+		}
+		if len(vecs) != 1 {
+			return nil, errf(KindUnavailable, "embedding provider returned %d vectors", len(vecs))
+		}
+		q = vecs[0]
+		embedNs = time.Since(t0)
+	default:
+		return nil, errf(KindInvalid, "query must set exactly one of text or vector")
+	}
+	release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	n0 := time.Now()
+	r, err := s.db.Search(memory.SearchRequest{Namespace: req.GetNamespace(), ConversationID: req.GetConversationId(),
+		Query: q, TopK: int(req.GetTopK())})
+	if err != nil {
+		return nil, err
+	}
+	nativeNs := time.Since(n0)
+	out := &pb.SearchResponse{Eligible: r.Eligible, Backend: r.Backend, ProfileId: r.ProfileID,
+		Timings: &pb.Timings{
+			EmbedNs: uint64(embedNs), NativeNs: uint64(nativeNs), ScoreNs: uint64(r.Timings.Score),
+			DispatchNs: uint64(r.Timings.Dispatch), SyncNs: uint64(r.Timings.Sync), TopkNs: uint64(r.Timings.TopK),
+			HydrateNs: uint64(r.Timings.Hydrate), RebuildNs: uint64(r.Timings.Rebuild), GpuNs: uint64(r.Timings.GPU),
+		}}
+	for _, h := range r.Hits {
+		out.Hits = append(out.Hits, &pb.Hit{ChunkId: h.ChunkID, EventPk: h.EventPK, EventId: h.EventID,
+			Namespace: h.Namespace, ConversationId: h.ConversationID, Role: h.Role, Ordinal: h.Ordinal,
+			CreatedAtMs: h.CreatedAtMs, ByteStart: h.ByteStart, ByteEnd: h.ByteEnd, Text: string(h.Span), Score: h.Score})
+	}
+	out.Timings.TotalNs = uint64(time.Since(start))
+	return out, nil
+}
+
+// DeleteEvent removes an event and its chunks/vectors.
+func (s *Service) DeleteEvent(ctx context.Context, req *pb.DeleteEventRequest) (resp *pb.DeleteEventResponse, err error) {
+	start := time.Now()
+	defer func() { err = Classify(err); s.observe("DeleteEvent", req.GetRequestId(), start, err) }()
+	if err := checkID("namespace", req.GetNamespace()); err != nil {
+		return nil, err
+	}
+	if err := checkID("event_id", req.GetEventId()); err != nil {
+		return nil, err
+	}
+	release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.db.Delete(req.GetNamespace(), req.GetEventId()); err != nil {
+		return nil, err
+	}
+	return &pb.DeleteEventResponse{}, nil
+}
+
+// Stats returns engine counters.
+func (s *Service) Stats(ctx context.Context, _ *pb.StatsRequest) (resp *pb.StatsResponse, err error) {
+	start := time.Now()
+	defer func() { err = Classify(err); s.observe("Stats", "", start, err) }()
+	release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	st, err := s.db.Stats()
+	if err != nil {
+		return nil, err
+	}
+	return &pb.StatsResponse{Events: st.Events, Chunks: st.Chunks, Vectors: st.Vectors, Dim: st.Dim,
+		ProfileId: st.ProfileID, Backend: st.Backend, BackendReason: st.BackendReason,
+		BackendDevice: st.BackendDevice, IndexDirty: st.IndexDirty, NativeBytes: st.NativeBytes,
+		NativeBytesPeak: st.NativeBytesPeak, NativeBytesBudget: st.NativeBudget, NativeAllocs: st.NativeAllocs,
+		SnapshotRebuilds: st.SnapshotRebuilds, Searches: st.Searches, BackendDispatches: st.BackendDispatches,
+		GpuDispatches: st.GPUDispatches, CpuDispatches: st.CPUDispatches, DbBytes: st.DBBytes,
+		AbiVersion: memory.ABIVersion()}, nil
+}
+
+// Backup writes a snapshot into the configured backup directory. Clients
+// never choose filesystem paths.
+func (s *Service) Backup(ctx context.Context, req *pb.BackupRequest) (resp *pb.BackupResponse, err error) {
+	start := time.Now()
+	defer func() { err = Classify(err); s.observe("Backup", req.GetRequestId(), start, err) }()
+	if s.backup == "" {
+		return nil, errf(KindUnavailable, "backup over RPC is disabled (set MEMORY_BACKUP_DIR or use memoryctl backup)")
+	}
+	release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	var rnd [4]byte
+	_, _ = rand.Read(rnd[:])
+	name := "memory-" + s.now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(rnd[:]) + ".db"
+	if err := s.db.Backup(filepath.Join(s.backup, name)); err != nil {
+		return nil, err
+	}
+	return &pb.BackupResponse{FileName: name}, nil
+}
+
+// BackupTo writes a snapshot to a local path (admin CLI only).
+func (s *Service) BackupTo(path string) error { return Classify(s.db.Backup(path)) }
