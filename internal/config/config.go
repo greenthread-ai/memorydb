@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickglynn/memorydb/bindings/go/memory"
 	"github.com/nickglynn/memorydb/internal/embed"
+	"github.com/nickglynn/memorydb/internal/embed/wordpiece"
 )
 
 // Config is the complete runtime configuration.
@@ -149,13 +150,13 @@ func LoadFrom(get Getenv) (*Config, error) {
 	e.Timeout = dur("MEMORY_EMBED_TIMEOUT", DefaultEmbedTimeout)
 	switch e.Provider {
 	case "none":
-	case "llamacpp":
+	case "llamacpp", "ollama":
 		if e.URL == "" || e.Model == "" || e.Dim == 0 || e.Revision == "" {
 			errs = append(errs, "MEMORY_EMBED_PROVIDER="+e.Provider+
 				" requires MEMORY_EMBED_URL, MEMORY_EMBED_MODEL, MEMORY_EMBED_DIM and MEMORY_EMBED_REVISION")
 		}
 	default:
-		errs = append(errs, "MEMORY_EMBED_PROVIDER: want none|llamacpp (an Ollama adapter is not part of V0)")
+		errs = append(errs, "MEMORY_EMBED_PROVIDER: want none|llamacpp|ollama")
 	}
 	if e.Dim > uint32(memory.MaxDim) {
 		errs = append(errs, fmt.Sprintf("MEMORY_EMBED_DIM: must be <= %d", memory.MaxDim))
@@ -197,6 +198,10 @@ func (c *Config) Profile() *memory.Profile {
 func tokenizerName(e embed.Config) string {
 	if e.Provider == "none" {
 		return "external"
+	}
+	if e.Provider == "ollama" {
+		// Must equal embed.Ollama.Tokenizer(): the pinned Go tokenizer and its vocabulary.
+		return "wordpiece-go:nomic-bert@sha256:" + wordpiece.NomicBERT().VocabSHA256()
 	}
 	return e.Provider + "-tokenize:" + e.Model + "@" + e.Revision
 }

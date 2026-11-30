@@ -1,0 +1,5 @@
+Vocabulary for nomic-embed-text-v1.5 (BERT uncased WordPiece, 30522 tokens), one token per line in id order.
+Source: https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/blob/e9b6763023c676ca8431644204f50c2b100d9aab/tokenizer.json (model.vocab)
+Tokenizer config at that revision: BertNormalizer(clean_text, handle_chinese_chars, lowercase, strip_accents=None -> follows lowercase), BertPreTokenizer, WordPiece(unk [UNK], prefix ##, max_input_chars_per_word 100), template [CLS] A [SEP].
+SHA-256(vocab.txt): 07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3
+Deviation from the Hugging Face reference, to match the runtimes that serve the model (llama.cpp b12110 /tokenize IDs and Ollama 0.40.19 prompt_eval_count; verified in wordpiece_test.go): all combining marks (Mn, Mc, Me) are stripped after NFD, and there is no 100-character per-word [UNK] limit.

@@ -14,7 +14,7 @@ SQLite-style embedded memory for LLM agents. It keeps the raw conversation histo
 - macOS on Apple Silicon (tested: M2, 16 GB, macOS 27) with the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is **not** needed: the Metal shader is embedded in the source and compiled at runtime.
 - Go ≥ the version in `go.mod`. `make`, `xxd`, `curl` and `shasum` ship with macOS.
 - Not required: Docker, Python, cloud credentials or an external database. After `go` has fetched modules once, build and tests need no network.
-- Optional, for real-text mode only: `brew install llama.cpp`.
+- Optional, for real-text mode only: `brew install llama.cpp` and/or `brew install ollama`.
 
 Other platforms build the CPU backends only (`METAL=0` is automatic off macOS). Use `make verify-ci` there.
 
@@ -85,6 +85,25 @@ kill %1; scripts/embed-server.sh stop
 - **Provider checks at startup.** The served model's SHA-256 must match `MEMORY_EMBED_REVISION`, and its dimension must match `MEMORY_EMBED_DIM`. If either doesn't, the service refuses to start.
 - **Prefixes.** The nomic task prefixes (`search_document:` / `search_query:`) are applied automatically.
 
+#### With Ollama instead of llama.cpp
+
+```sh
+OLLAMA_HOST=127.0.0.1:11434 ollama serve &       # loopback only
+ollama pull nomic-embed-text                     # F16 GGUF, digest 0a109f42…
+export MEMORY_EMBED_PROVIDER=ollama MEMORY_EMBED_URL=http://127.0.0.1:11434 \
+  MEMORY_EMBED_MODEL=nomic-embed-text MEMORY_EMBED_DIM=768 \
+  MEMORY_EMBED_REVISION=sha256:0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f \
+  MEMORY_PROFILE_ID=nomic-embed-text-ollama-f16
+MEMORY_DB_PATH=/tmp/ollama.db bin/memoryd &
+make bench-real PROVIDER=ollama                  # same fixture and metrics through Ollama
+```
+
+- **Embeddings.** Requests go to Ollama's `/api/embed` with `truncate=false`, so over-long inputs fail instead of being silently cut.
+- **Model digest.** It must match `MEMORY_EMBED_REVISION`.
+- **Tokenizer.** Ollama has no tokenize API, so chunk token counts come from a pinned Go implementation of the model's BERT WordPiece tokenizer (`internal/embed/wordpiece`, vocabulary checked in with its SHA-256).
+  - It is tested token-for-token against llama.cpp `/tokenize` and count-for-count against Ollama on 411 texts (fixture plus randomized multilingual input).
+  - Only `nomic-embed-text` is accepted. Other Ollama models are refused rather than counted approximately.
+
 ## Configuration (environment)
 
 | variable | default | meaning |
@@ -96,11 +115,11 @@ kill %1; scripts/embed-server.sh stop
 | `MEMORY_GRPC_ADDR` | `127.0.0.1:7701` | gRPC listener (`memory.v1.MemoryService`, plus gRPC health). Loopback only |
 | `MEMORY_MAX_NATIVE_BYTES` | `2147483648` | Native budget for vector snapshots and scratch. Over-budget writes are rejected before commit |
 | `MEMORY_LOG_LEVEL` | `info` | `debug` \| `info` \| `warn` \| `error`. Structured JSON on stderr. Request text and vectors are never logged |
-| `MEMORY_EMBED_PROVIDER` | `none` | `none` (precomputed vectors only) \| `llamacpp` |
+| `MEMORY_EMBED_PROVIDER` | `none` | `none` (precomputed vectors only) \| `llamacpp` \| `ollama` |
 | `MEMORY_EMBED_URL` | – | Provider base URL, e.g. `http://127.0.0.1:8092` |
 | `MEMORY_EMBED_MODEL` | – | Model name, recorded in the profile |
 | `MEMORY_EMBED_DIM` | – | Vector dimension. Creates the profile on first open |
-| `MEMORY_EMBED_REVISION` | – | Pinned model revision. `sha256:<hex>` is verified against the served file |
+| `MEMORY_EMBED_REVISION` | – | Pinned model revision. `sha256:<hex>` is verified against the served GGUF (llamacpp) or the model digest (ollama) |
 | `MEMORY_PROFILE_ID` | derived | Embedding profile ID (one per database) |
 | `MEMORY_EMBED_BATCH` | `32` | Max texts per embedding request |
 | `MEMORY_EMBED_TIMEOUT` | `60s` | Provider request timeout |
@@ -140,7 +159,7 @@ No credentials are embedded or required.
 | `proto` | Lints and regenerates `proto/memory/v1/*.pb.go` with pinned buf/protoc-gen-go/protoc-gen-go-grpc (`make tools` installs them into `tools/bin`). Generated code is committed |
 | `bench` | Full deterministic benchmark matrix (~50 min) → `bench/results/<run-id>/` |
 | `bench-quick` | 30-second sanity run of the same harness (not for decisions) |
-| `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. Needs the embedding server |
+| `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. `PROVIDER=llamacpp` (default, needs the embedding server) or `PROVIDER=ollama` |
 | `bench-contention` | Benchmark subset measured idle and then while a local LLM generates. `scripts/contention-llm.sh start` serves LFM3 from `~/Projects/liquidlfm3` on loopback `:8091` |
 | `report` | Runs `verify`, `sanitize`, `tsan`, then evaluates `docs/gates.md` → `docs/decision.md` |
 

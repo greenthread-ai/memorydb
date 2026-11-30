@@ -144,10 +144,11 @@ type realBackend struct {
 }
 
 type realRun struct {
-	RunID    string             `json:"run_id"`
-	Backends []realBackend      `json:"backends"`
-	EmbedMs  map[string]float64 `json:"embedding_ms"`
-	Parity   []struct {
+	RunID        string             `json:"run_id"`
+	ProviderKind string             `json:"provider_kind"`
+	Backends     []realBackend      `json:"backends"`
+	EmbedMs      map[string]float64 `json:"embedding_ms"`
+	Parity       []struct {
 		Pair       string `json:"pair"`
 		Mismatches int    `json:"mismatches"`
 	} `json:"backend_parity"`
@@ -253,6 +254,23 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 	}
 	var cm matrix
 	haveC := contDir != "" && readJSON(filepath.Join(contDir, "results.json"), &cm) == nil
+	// Latest real-mode run per embedding provider (older runs predate
+	// provider_kind and are llama.cpp).
+	realByProvider := map[string]realRun{}
+	realDirs := map[string]string{}
+	if dirs, _ := filepath.Glob("bench/results/*-real"); len(dirs) > 0 {
+		sort.Strings(dirs)
+		for _, d := range dirs {
+			var r realRun
+			if readJSON(filepath.Join(d, "results.json"), &r) == nil {
+				if r.ProviderKind == "" {
+					r.ProviderKind = "llamacpp"
+				}
+				realByProvider[r.ProviderKind] = r
+				realDirs[r.ProviderKind] = d
+			}
+		}
+	}
 	o := &outcome{Generated: time.Now().UTC().Format(time.RFC3339), CodeSHA: gitSHA()}
 	for _, v := range strings.Split(verified, ",") {
 		if v = strings.TrimSpace(v); v != "" {
@@ -295,11 +313,13 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 		cross += p.CrossNamespace
 	}
 	realLeaks, realMism := 0, 0
-	for _, b := range rr.Backends {
-		realLeaks += b.Leaks
-	}
-	for _, p := range rr.Parity {
-		realMism += p.Mismatches
+	for _, r := range realByProvider {
+		for _, b := range r.Backends {
+			realLeaks += b.Leaks
+		}
+		for _, p := range r.Parity {
+			realMism += p.Mismatches
+		}
 	}
 	add("correctness", "zero namespace leakage", haveM && haveR && cross == 0 && realLeaks == 0,
 		"bench parity cross-namespace hits %d over %d pairs; real-mode cross-namespace hits %d", cross, len(m.Parity), realLeaks)
@@ -547,16 +567,27 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 	o.Product = allPass(o.Checks, "product")
 
 	// ---------------- quality ----------------
-	qOK := haveR && len(rr.Backends) > 0
+	qOK := len(realByProvider) > 0
 	var qp []string
-	for _, b := range rr.Backends {
-		if b.Overall.Recall10 < 0.8 {
+	var provs []string
+	for k := range realByProvider {
+		provs = append(provs, k)
+	}
+	sort.Strings(provs)
+	for _, k := range provs {
+		r := realByProvider[k]
+		if len(r.Backends) == 0 {
 			qOK = false
 		}
-		qp = append(qp, fmt.Sprintf("%s Recall@1 %.3f, @5 %.3f, @10 %.3f, MRR %.3f (%d labeled queries)", b.Effective,
-			b.Overall.Recall1, b.Overall.Recall5, b.Overall.Recall10, b.Overall.MRR, b.Overall.Positive))
+		for _, b := range r.Backends {
+			if b.Overall.Recall10 < 0.8 || b.Leaks > 0 {
+				qOK = false
+			}
+			qp = append(qp, fmt.Sprintf("%s/%s Recall@1 %.3f, @5 %.3f, @10 %.3f, MRR %.3f (%d labeled queries, run %s)", k, b.Effective,
+				b.Overall.Recall1, b.Overall.Recall5, b.Overall.Recall10, b.Overall.MRR, b.Overall.Positive, r.RunID))
+		}
 	}
-	add("quality", "real fixture Recall@10 >= 0.8 on every backend (real retrieval works)", qOK, "%s", strings.Join(qp, "; "))
+	add("quality", "real fixture Recall@10 >= 0.8 on every backend and embedding provider (real retrieval works)", qOK, "%s", strings.Join(qp, "; "))
 	o.Quality = allPass(o.Checks, "quality")
 
 	// ---------------- qualifiers ----------------

@@ -47,7 +47,7 @@ func TestInvalid(t *testing.T) {
 		{"MEMORY_LOG_LEVEL": "loud"},
 		{"MEMORY_EMBED_PROVIDER": "llamacpp"},
 		{"MEMORY_EMBED_PROVIDER": "openai"},
-		{"MEMORY_EMBED_PROVIDER": "ollama", "MEMORY_EMBED_URL": "http://127.0.0.1:11434", "MEMORY_EMBED_MODEL": "m", "MEMORY_EMBED_DIM": "8", "MEMORY_EMBED_REVISION": "r"},
+		{"MEMORY_EMBED_PROVIDER": "ollama"},
 		{"MEMORY_MAX_INFLIGHT": "0"},
 		{"MEMORY_REQUEST_TIMEOUT": "-1s"},
 		{"MEMORY_EMBED_DIM": "5000"},
@@ -75,5 +75,16 @@ func TestProfile(t *testing.T) {
 	}
 	if p := c.Profile(); p.ID != "nomic-v1.5" || p.Model != "nomic" || p.Revision != "sha256:ab" {
 		t.Fatalf("bad profile %+v", p)
+	}
+}
+
+func TestOllamaProfileTokenizer(t *testing.T) {
+	c, err := LoadFrom(env(map[string]string{"MEMORY_EMBED_PROVIDER": "ollama", "MEMORY_EMBED_URL": "http://127.0.0.1:11434",
+		"MEMORY_EMBED_MODEL": "nomic-embed-text", "MEMORY_EMBED_DIM": "768", "MEMORY_EMBED_REVISION": "sha256:ab"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Profile(); p.Provider != "ollama" || !strings.HasPrefix(p.Tokenizer, "wordpiece-go:nomic-bert@sha256:") {
+		t.Fatalf("profile %+v", p)
 	}
 }

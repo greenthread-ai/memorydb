@@ -109,10 +109,17 @@ tools:
 
 # Real-mode quality evaluation: needs the local embedding provider
 # (scripts/embed-server.sh start). Never silently skipped.
+# PROVIDER=llamacpp (default; scripts/embed-server.sh start) or
+# PROVIDER=ollama (ollama serve + ollama pull nomic-embed-text).
 BENCH_REAL_BACKENDS ?= cpu,metal
+PROVIDER ?= llamacpp
 bench-real: build/release/libmemory.a
+ifeq ($(PROVIDER),ollama)
+	@curl -sf -m 3 http://127.0.0.1:11434/api/version >/dev/null || { echo "bench-real: Ollama not reachable on 127.0.0.1:11434 (ollama serve)" >&2; exit 1; }
+else
 	@scripts/embed-server.sh status >/dev/null || { echo "bench-real: embedding provider not running; start it with scripts/embed-server.sh start" >&2; exit 1; }
-	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/real -backends $(BENCH_REAL_BACKENDS)
+endif
+	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/real -provider $(PROVIDER) -backends $(BENCH_REAL_BACKENDS)
 
 # Deterministic benchmark matrix on this machine (long: ~45-60 min incl. two
 # 10-minute sustained runs). Results: bench/results/<run-id>/. Pass extra

@@ -30,14 +30,26 @@ import (
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
 
-// Defaults match scripts/embed-server.sh.
-var defaults = map[string]string{
-	"MEMORY_EMBED_URL":      "http://127.0.0.1:8092",
-	"MEMORY_EMBED_MODEL":    "nomic-embed-text-v1.5",
-	"MEMORY_EMBED_DIM":      "768",
-	"MEMORY_EMBED_REVISION": "sha256:3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
-	"MEMORY_PROFILE_ID":     "nomic-embed-text-v1.5-q8_0",
+// Per-provider defaults. llamacpp matches scripts/embed-server.sh; ollama
+// matches `ollama pull nomic-embed-text` (digest pinned below).
+var providerDefaults = map[string]map[string]string{
+	"llamacpp": {
+		"MEMORY_EMBED_URL":      "http://127.0.0.1:8092",
+		"MEMORY_EMBED_MODEL":    "nomic-embed-text-v1.5",
+		"MEMORY_EMBED_DIM":      "768",
+		"MEMORY_EMBED_REVISION": "sha256:3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+		"MEMORY_PROFILE_ID":     "nomic-embed-text-v1.5-q8_0",
+	},
+	"ollama": {
+		"MEMORY_EMBED_URL":      "http://127.0.0.1:11434",
+		"MEMORY_EMBED_MODEL":    "nomic-embed-text",
+		"MEMORY_EMBED_DIM":      "768",
+		"MEMORY_EMBED_REVISION": "sha256:0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f",
+		"MEMORY_PROFILE_ID":     "nomic-embed-text-ollama-f16",
+	},
 }
+
+var defaults = providerDefaults["llamacpp"]
 
 func env(k string) string {
 	if v := os.Getenv(k); v != "" {
@@ -112,21 +124,22 @@ type backendResult struct {
 }
 
 type report struct {
-	RunID       string             `json:"run_id"`
-	Started     string             `json:"started_utc"`
-	Environment map[string]string  `json:"environment"`
-	Provider    embed.ProviderInfo `json:"provider"`
-	ProfileID   string             `json:"profile_id"`
-	Events      int                `json:"events"`
-	Chunks      int                `json:"chunks"`
-	MaxTokens   int                `json:"max_chunk_tokens_observed"`
-	TotalTokens int                `json:"total_tokens"`
-	NSChunks    map[string]int     `json:"chunks_per_namespace"`
-	TopK        int                `json:"top_k"`
-	EmbedNs     map[string]float64 `json:"embedding_ms"`
-	Backends    []backendResult    `json:"backends"`
-	Parity      []parityResult     `json:"backend_parity"`
-	Gate        map[string]any     `json:"quality_gate"`
+	RunID        string             `json:"run_id"`
+	Started      string             `json:"started_utc"`
+	Environment  map[string]string  `json:"environment"`
+	Provider     embed.ProviderInfo `json:"provider"`
+	ProviderKind string             `json:"provider_kind"`
+	ProfileID    string             `json:"profile_id"`
+	Events       int                `json:"events"`
+	Chunks       int                `json:"chunks"`
+	MaxTokens    int                `json:"max_chunk_tokens_observed"`
+	TotalTokens  int                `json:"total_tokens"`
+	NSChunks     map[string]int     `json:"chunks_per_namespace"`
+	TopK         int                `json:"top_k"`
+	EmbedNs      map[string]float64 `json:"embedding_ms"`
+	Backends     []backendResult    `json:"backends"`
+	Parity       []parityResult     `json:"backend_parity"`
+	Gate         map[string]any     `json:"quality_gate"`
 }
 
 type parityResult struct {
@@ -145,7 +158,15 @@ func main() {
 	backends := flag.String("backends", "cpu,metal", "comma-separated backends to evaluate")
 	topK := flag.Int("k", 10, "top k")
 	runID := flag.String("run-id", "", "run ID (default: UTC timestamp + git sha)")
+	provider := flag.String("provider", "llamacpp", "embedding provider: llamacpp | ollama")
 	flag.Parse()
+	d, ok := providerDefaults[*provider]
+	if !ok {
+		fmt.Fprintln(os.Stderr, "bench-real: -provider must be llamacpp or ollama")
+		os.Exit(2)
+	}
+	defaults = d
+	providerKind = *provider
 	if err := run(*fixDir, *outDir, strings.Split(*backends, ","), *topK, *runID); err != nil {
 		fmt.Fprintln(os.Stderr, "bench-real:", err)
 		os.Exit(1)
@@ -210,13 +231,24 @@ func run(fixDir, outDir string, backends []string, topK int, runID string) error
 	}
 	var dim uint32
 	fmt.Sscan(env("MEMORY_EMBED_DIM"), &dim)
-	ecfg := embed.Config{Provider: "llamacpp", URL: env("MEMORY_EMBED_URL"), Model: env("MEMORY_EMBED_MODEL"),
+	ecfg := embed.Config{Provider: providerKind, URL: env("MEMORY_EMBED_URL"), Model: env("MEMORY_EMBED_MODEL"),
 		Dim: dim, Revision: env("MEMORY_EMBED_REVISION"), BatchSize: 16, Timeout: 120 * time.Second}
-	l, err := embed.NewLlamaCpp(ctx, ecfg)
-	if err != nil {
-		return fmt.Errorf("%w\n  real-mode evaluation stopped: start the provider with scripts/embed-server.sh start", err)
+	var l provider
+	switch providerKind {
+	case "ollama":
+		o, err := embed.NewOllama(ctx, ecfg)
+		if err != nil {
+			return fmt.Errorf("%w\n  real-mode evaluation stopped: start Ollama and `ollama pull nomic-embed-text`", err)
+		}
+		l = ollamaProvider{o}
+	default:
+		lc, err := embed.NewLlamaCpp(ctx, ecfg)
+		if err != nil {
+			return fmt.Errorf("%w\n  real-mode evaluation stopped: start the provider with scripts/embed-server.sh start", err)
+		}
+		l = llamaProvider{lc}
 	}
-	profile := &memory.Profile{ID: env("MEMORY_PROFILE_ID"), Dim: dim, Provider: "llamacpp", Model: ecfg.Model,
+	profile := &memory.Profile{ID: env("MEMORY_PROFILE_ID"), Dim: dim, Provider: providerKind, Model: ecfg.Model,
 		Revision: ecfg.Revision, Tokenizer: l.Tokenizer(), Normalization: "l2-fp32"}
 
 	// 1. Chunk and embed every event once (identical inputs for all backends).
@@ -228,7 +260,7 @@ func run(fixDir, outDir string, backends []string, topK int, runID string) error
 	var texts []string
 	type pos struct{ ev, ch int }
 	var where []pos
-	rep := &report{RunID: runID, Started: started.Format(time.RFC3339), Environment: envInfo, Provider: l.Info,
+	rep := &report{RunID: runID, Started: started.Format(time.RFC3339), Environment: envInfo, Provider: l.info(), ProviderKind: providerKind,
 		ProfileID: profile.ID, TopK: topK, EmbedNs: map[string]float64{}, NSChunks: map[string]int{}}
 	t0 := time.Now()
 	ord := int64(0)
@@ -391,7 +423,11 @@ func run(fixDir, outDir string, backends []string, topK int, runID string) error
 	rep.Gate = map[string]any{"recall_at_10_target": 0.8, "pass": pass,
 		"note": "diagnostic target on a small synthetic fixture; dense-only, no reranker; not RAW-RAG equivalence"}
 
-	dir := filepath.Join(outDir, runID+"-real")
+	suffix := "-real"
+	if providerKind != "llamacpp" {
+		suffix = "-" + providerKind + "-real"
+	}
+	dir := filepath.Join(outDir, runID+suffix)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -477,8 +513,8 @@ func markdown(r *report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Real-mode retrieval evaluation — %s\n\n", r.RunID)
 	fmt.Fprintf(&b, "Dense-only exact retrieval on the synthetic fixture (`fixtures/real`). Recall@k = at least one acceptable evidence event in the top k (recall_any). Not LLM answer accuracy; no reranker; not a RAW-RAG reproduction.\n\n")
-	fmt.Fprintf(&b, "- Provider: llama.cpp `%s`, model `%s` (sha256 `%s`), dim %d, prefixes `%s` / `%s`\n",
-		r.Provider.BuildInfo, filepath.Base(r.Provider.ModelPath), r.Provider.ModelSHA256, r.Provider.Dim,
+	fmt.Fprintf(&b, "- Provider: %s `%s`, model `%s` (sha256 `%s`), tokenizer `%s`, dim %d, prefixes `%s` / `%s`\n",
+		r.ProviderKind, r.Provider.BuildInfo, filepath.Base(r.Provider.ModelPath), r.Provider.ModelSHA256, r.Provider.TokenizerTag, r.Provider.Dim,
 		strings.TrimSpace(r.Provider.DocPrefix), strings.TrimSpace(r.Provider.QueryPrefix))
 	if d := r.Environment["provider_device"]; d != "" {
 		fmt.Fprintf(&b, "- Provider device (llama-server --list-devices): `%s` — provider acceleration is not engine acceleration\n", d)
@@ -555,3 +591,19 @@ func pct(v []float64, p float64) float64 {
 	idx := int(math.Ceil(p/100*float64(len(s)))) - 1
 	return s[max(0, min(idx, len(s)-1))]
 }
+
+var providerKind = "llamacpp"
+
+// provider is the subset of the embedding adapters used by the evaluation.
+type provider interface {
+	embed.Embedder
+	info() embed.ProviderInfo
+}
+
+type llamaProvider struct{ *embed.LlamaCpp }
+
+func (p llamaProvider) info() embed.ProviderInfo { return p.Info }
+
+type ollamaProvider struct{ *embed.Ollama }
+
+func (p ollamaProvider) info() embed.ProviderInfo { return p.Info }
