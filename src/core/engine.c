@@ -24,15 +24,15 @@ static mem_status select_backend(mem_db *db, mem_backend_kind kind, mem_error *e
         reason = "explicitly selected (cpu-ref)";
         break;
     case MEM_BACKEND_CPU:
-        db->backend_ops = &mem_backend_cpu_ref_ops;
-        reason = "cpu: optimized CPU backend not built yet; using scalar reference";
+        db->backend_ops = &mem_backend_cpu_opt_ops;
+        reason = "explicitly selected (optimized cpu)";
         break;
     case MEM_BACKEND_METAL:
         return mem_fail(err, MEM_ERR_UNAVAILABLE,
                         "metal backend requested but not available in this build");
     case MEM_BACKEND_AUTO:
-        db->backend_ops = &mem_backend_cpu_ref_ops;
-        reason = "auto: metal not available in this build; using cpu-ref";
+        db->backend_ops = &mem_backend_cpu_opt_ops;
+        reason = "auto: metal not available in this build; using optimized cpu";
         break;
     default:
         return mem_fail(err, MEM_ERR_INVALID, "unknown backend kind %d", (int)kind);

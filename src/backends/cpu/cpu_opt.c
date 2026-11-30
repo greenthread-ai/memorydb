@@ -1,0 +1,113 @@
+/* Optimized CPU backend: same algorithm as cpu-ref (exact FP32 dot product
+ * per row, FP32 accumulation, CPU top-k in the core) but using NEON FMA with
+ * four independent accumulators on AArch64. Elsewhere it falls back to a
+ * plain loop that the compiler may auto-vectorize, reported as "cpu-generic". */
+#include <stdlib.h>
+
+#include "../backend.h"
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#define CPU_OPT_NAME "cpu-neon"
+#define CPU_OPT_NEON 1
+#else
+#define CPU_OPT_NAME "cpu-generic"
+#define CPU_OPT_NEON 0
+#endif
+
+typedef struct cpu_opt_snapshot {
+    const float *matrix;
+    float *scores;
+    uint64_t rows;
+    uint32_t dim;
+} cpu_opt_snapshot;
+
+static mem_status cpu_opt_create(void **state, char *msg, size_t msg_len) {
+    (void)msg;
+    (void)msg_len;
+    *state = NULL;
+    return MEM_OK;
+}
+
+static void cpu_opt_destroy(void *state) { (void)state; }
+
+static void cpu_opt_capabilities(void *state, mem_backend_caps *out) {
+    (void)state;
+    *out = (mem_backend_caps){.name = CPU_OPT_NAME, .gpu = false, .max_dim = MEM_MAX_DIM};
+}
+
+static mem_status cpu_opt_load(void *state, const mem_snapshot_view *view, void **snap,
+                               char *msg, size_t msg_len) {
+    (void)state;
+    (void)msg;
+    (void)msg_len;
+    cpu_opt_snapshot *s = malloc(sizeof *s);
+    if (s == NULL) {
+        return MEM_ERR_RESOURCE;
+    }
+    *s = (cpu_opt_snapshot){
+        .matrix = view->matrix, .scores = view->scores, .rows = view->rows, .dim = view->dim};
+    *snap = s;
+    return MEM_OK;
+}
+
+static inline float dot(const float *a, const float *b, size_t n) {
+#if CPU_OPT_NEON
+    float32x4_t acc0 = vdupq_n_f32(0.0f), acc1 = acc0, acc2 = acc0, acc3 = acc0;
+    size_t j = 0;
+    for (; j + 16 <= n; j += 16) {
+        acc0 = vfmaq_f32(acc0, vld1q_f32(a + j), vld1q_f32(b + j));
+        acc1 = vfmaq_f32(acc1, vld1q_f32(a + j + 4), vld1q_f32(b + j + 4));
+        acc2 = vfmaq_f32(acc2, vld1q_f32(a + j + 8), vld1q_f32(b + j + 8));
+        acc3 = vfmaq_f32(acc3, vld1q_f32(a + j + 12), vld1q_f32(b + j + 12));
+    }
+    for (; j + 4 <= n; j += 4) {
+        acc0 = vfmaq_f32(acc0, vld1q_f32(a + j), vld1q_f32(b + j));
+    }
+    float acc = vaddvq_f32(vaddq_f32(vaddq_f32(acc0, acc1), vaddq_f32(acc2, acc3)));
+    for (; j < n; j++) {
+        acc += a[j] * b[j];
+    }
+    return acc;
+#else
+    float acc = 0.0f;
+    for (size_t j = 0; j < n; j++) {
+        acc += a[j] * b[j];
+    }
+    return acc;
+#endif
+}
+
+static mem_status cpu_opt_score(void *state, void *snap, const float *query, uint64_t lo,
+                                uint64_t hi, mem_backend_timing *timing, char *msg,
+                                size_t msg_len) {
+    (void)state;
+    (void)msg;
+    (void)msg_len;
+    const cpu_opt_snapshot *s = snap;
+    if (lo > hi || hi > s->rows) {
+        return MEM_ERR_INTERNAL;
+    }
+    const size_t dim = s->dim;
+    const float *row = s->matrix + (size_t)lo * dim;
+    for (uint64_t i = lo; i < hi; i++, row += dim) {
+        s->scores[i] = dot(row, query, dim);
+    }
+    timing->dispatch_ns = 0;
+    timing->sync_ns = 0;
+    return MEM_OK;
+}
+
+static void cpu_opt_release(void *state, void *snap) {
+    (void)state;
+    free(snap);
+}
+
+const mem_backend_ops mem_backend_cpu_opt_ops = {
+    .create = cpu_opt_create,
+    .destroy = cpu_opt_destroy,
+    .capabilities = cpu_opt_capabilities,
+    .load_snapshot = cpu_opt_load,
+    .score = cpu_opt_score,
+    .release_snapshot = cpu_opt_release,
+};

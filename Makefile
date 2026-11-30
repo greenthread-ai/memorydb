@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test sanitize clean
+# MemoryDB build. Public targets: doctor build test sanitize tsan clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -16,8 +16,7 @@ SQLITE_DEFS := -DSQLITE_DQS=0 -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_FOREIGN_KEY
   -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_ENABLE_FTS5
 
 CORE_SRCS := src/core/util.c src/core/schema.c src/core/snapshot.c src/core/topk.c \
-             src/core/engine.c src/backends/cpu/cpu_ref.c
-TEST_SRCS := tests/c/test_core.c
+             src/core/engine.c src/backends/cpu/cpu_ref.c src/backends/cpu/cpu_opt.c
 
 # Variants: release (no test hooks), test (hooks), sanitize (hooks + ASan/UBSan).
 OPT_release  := -O2 -g -DNDEBUG
@@ -25,6 +24,8 @@ OPT_test     := -O2 -g -DMEM_ENABLE_TEST_HOOKS
 OPT_sanitize := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
                 -fno-sanitize-recover=undefined -DMEM_ENABLE_TEST_HOOKS
 LDS_sanitize := -fsanitize=address,undefined
+OPT_tsan     := -O1 -g -fno-omit-frame-pointer -fsanitize=thread -DMEM_ENABLE_TEST_HOOKS
+LDS_tsan     := -fsanitize=thread
 
 LIBS := -lpthread -lm
 
@@ -41,26 +42,39 @@ build/$(1)/libmemory.a: $$(patsubst %.c,build/$(1)/obj/%.o,$$(CORE_SRCS)) build/
 	@rm -f $$@
 	$$(AR) rcs $$@ $$^
 
-build/$(1)/test_core: build/$(1)/obj/tests/c/test_core.o build/$(1)/libmemory.a
+build/$(1)/test_%: build/$(1)/obj/tests/c/test_%.o build/$(1)/libmemory.a
 	$$(CC) $$(OPT_$(1)) $$(LDS_$(1)) $$^ $$(LIBS) -o $$@
 endef
 
 $(eval $(call VARIANT,release))
 $(eval $(call VARIANT,test))
 $(eval $(call VARIANT,sanitize))
+$(eval $(call VARIANT,tsan))
 
-.PHONY: all build test sanitize doctor clean
+TESTS := test_core test_parity
+
+.SECONDARY:
+
+.PHONY: all build test sanitize tsan doctor clean
 
 all: build
 
 build: build/release/libmemory.a
 
-test: build/test/test_core
+test: $(addprefix build/test/,$(TESTS))
 	./build/test/test_core
+	./build/test/test_parity
 
-sanitize: build/sanitize/test_core
+# ASan + UBSan over all C tests (supported configuration for "no sanitizer errors").
+sanitize: $(addprefix build/sanitize/,$(TESTS))
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
 	  ./build/sanitize/test_core
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
+	  ./build/sanitize/test_parity
+
+# ThreadSanitizer over the core tests (includes the concurrency test).
+tsan: build/tsan/test_core
+	TSAN_OPTIONS=halt_on_error=1 ./build/tsan/test_core
 
 doctor:
 	@echo "== toolchain"

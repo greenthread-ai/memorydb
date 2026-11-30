@@ -49,5 +49,6 @@ typedef struct mem_backend_ops {
 } mem_backend_ops;
 
 extern const mem_backend_ops mem_backend_cpu_ref_ops;
+extern const mem_backend_ops mem_backend_cpu_opt_ops;
 
 #endif
