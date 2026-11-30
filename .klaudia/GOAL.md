@@ -50,11 +50,11 @@ Build an embedded memory engine for LLMs that works like SQLite: a C17 `libmemor
 - [x] Metal dispatch is verified by native counters plus a hardware check.
 
 ### Service and CLI
-- [ ] The protobuf `memory.v1.MemoryService` defines Append, Search, DeleteEvent, Stats and Backup (local admin only), with a text/vector oneof and `top_k` limited to 1..100.
-- [ ] HTTP serves `/v1/events`, `/v1/search`, `DELETE /v1/events/{id}`, `/v1/stats`, `/healthz` and `/readyz`. HTTP and gRPC share service methods.
-- [ ] Errors map consistently across HTTP and gRPC: 400/INVALID_ARGUMENT, 409/ALREADY_EXISTS, 404/NOT_FOUND, 429/RESOURCE_EXHAUSTED, 503/UNAVAILABLE, 500/INTERNAL.
-- [ ] `memoryctl ingest|search|delete|stats|backup` reads JSONL and writes JSON.
-- [ ] `memoryd` drains on SIGTERM.
+- [x] The protobuf `memory.v1.MemoryService` defines Append, Search, DeleteEvent, Stats and Backup (local admin only), with a text/vector oneof and `top_k` limited to 1..100.
+- [x] HTTP serves `/v1/events`, `/v1/search`, `DELETE /v1/events/{id}`, `/v1/stats`, `/healthz` and `/readyz`. HTTP and gRPC share service methods.
+- [x] Errors map consistently across HTTP and gRPC: 400/INVALID_ARGUMENT, 409/ALREADY_EXISTS, 404/NOT_FOUND, 429/RESOURCE_EXHAUSTED, 503/UNAVAILABLE, 500/INTERNAL.
+- [x] `memoryctl ingest|search|delete|stats|backup` reads JSONL and writes JSON.
+- [x] `memoryd` drains on SIGTERM.
 
 ### Correctness gate
 - [x] `make test` (CPU-only) and `make sanitize` (ASan/UBSan) pass.
@@ -110,7 +110,7 @@ make bench && make bench-real && make report && test -s docs/decision.md
 
 - [x] Phase 1 — C engine core: schema, migrations, append/delete/search, scalar backend, C tests
 - [x] Phase 2 — Optimized CPU (NEON/Accelerate) backend + parity tests + sanitizers
-- [ ] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
+- [x] Phase 3 — Go bindings, service layer, HTTP + gRPC, `memoryd`/`memoryctl`, config, graceful shutdown
 - [x] Phase 4 — Metal backend, dispatch counters, `make test-metal`, CPU/Metal parity
 - [ ] Phase 5 — llama-server embed provider script, `/v1/embeddings` + `/tokenize` adapter, labeled fixture, `make bench-real` quality metrics
 - [ ] Phase 6 — Deterministic benchmark matrix + sustained run on M2, results saved
@@ -121,22 +121,32 @@ make bench && make bench-real && make report && test -s docs/decision.md
 - **Done:**
   - Phase 1 (873c5ab): C engine core.
   - Phase 2 (95703fc): `cpu-neon` backend plus the parity suite.
-  - Phase 4 (d26024a): Metal backend (`src/backends/metal/`).
-    - The shader is compiled at runtime from `dot.metal`, embedded with `xxd`.
-    - `make test-metal` passes on the Apple M2. It covers verified GPU dispatch counters, restart parity, republish after writes, auto routing, and cpu-ref vs metal/auto parity: max error 2.4e-7, 0 separated mismatches.
-    - `make sanitize` (ASan/UBSan, including `test_metal`) and `make tsan` pass.
-  - The no-hardware failure path of `test-metal` was checked by code review only: `test_metal` exits 1, and a `METAL=0` build makes the target fail. It cannot be run on this machine.
+  - Phase 4 (d26024a): Metal backend, `make test-metal`.
+  - Phase 3 (28e8812): Go layer.
+    - `bindings/go/memory` (cgo) and `proto/memory/v1` (generated code committed; `make tools proto` uses buf v1.75.0 with pinned plugins in `tools/bin`).
+    - `internal/{config,service,httpapi,embed,lockfile}`, plus `cmd/memoryd` and `cmd/memoryctl`.
+    - `make test` now runs the C tests, `go vet`, `go test` (also clean under `-race`, run manually) and `scripts/smoke.sh`. The smoke script runs the real binaries: HTTP, SIGTERM drain, CLI lock, loopback rejection, and no request text in logs.
+  - Earlier verifications still hold: `make sanitize`, `make tsan` and `make test-metal` pass.
 - **Design facts to keep:**
-  - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. Backends write `scores[lo,hi)`.
-  - The matrix and score buffers are page-aligned and sized to whole pages. Metal wraps them with `newBufferWithBytesNoCopy` (zero copy).
-  - Backend slots: slot 0 is the primary backend, slot 1 is the CPU used by `auto` for scans smaller than `auto_gpu_min_rows`. That default of 16384 is provisional; calibrate it in Phase 6. `MEMORY_AUTO_GPU_MIN_ROWS` should become an env var in Go.
-  - Linking requires `-framework Metal -framework Foundation` on Darwin. `METAL=0` gives a CPU-only build, but it shares the `build/` dir, so run `make clean` when switching.
-  - Informational timing at about 2000 eligible vectors × 768: metal ≈ 470 µs/query, which is dominated by dispatch and sync, vs `cpu-neon` ≈ 110 µs. The crossover is untested.
-  - The optimized CPU backend is single-threaded. Whether to add a multi-threaded CPU baseline is still open; decide before Phase 6.
-- **Known limitation:** every write does a full rebuild from SQLite, which is O(N). Bulk bench ingest must use large `mem_append` batches, or an incremental in-memory merge needs adding before Phase 6.
-- **Next step:** Phase 3, the Go layer:
-  - `go.mod`, plus `bindings/go` (cgo wrapper that copies across the ABI and links `build/release/libmemory.a` with the Metal frameworks)
-  - `proto/memory/v1/memory.proto` plus committed generated code (protoc is not installed; fetch a pinned protoc into `tools/` or use a Go-installed generator)
-  - `internal/{config,service,httpapi}`
-  - `cmd/memoryd` (gorilla/mux + gRPC on loopback, bounded queue, graceful drain) and `cmd/memoryctl`
-  - Go tests for error mapping and the endpoints.
+  - The snapshot is sorted by (namespace, conversation, chunk_id), so every filter is a contiguous range `[lo,hi)`. Metal wraps the core's page-aligned buffers without copying.
+  - `auto` uses metal for scans of at least `auto_gpu_min_rows` vectors (default 16384, provisional; env `MEMORY_AUTO_GPU_MIN_ROWS`) and the CPU below that.
+  - Service rules:
+    - Errors map through one `service.Kind` table.
+    - Embedding runs before admission and before the transaction.
+    - `admit()` bounds in-flight calls and the queue.
+    - `ctx` is checked before the native call.
+  - Go env extras: `MEMORY_BACKUP_DIR` (enables the Backup RPC), `MEMORY_PROFILE_ID`, `MEMORY_MAX_BODY_BYTES`, `MEMORY_REQUEST_TIMEOUT`, `MEMORY_MAX_INFLIGHT`, `MEMORY_MAX_QUEUE`, `MEMORY_DRAIN_TIMEOUT`, `MEMORY_EMBED_BATCH`, `MEMORY_EMBED_TIMEOUT`.
+  - A profile is created from `MEMORY_EMBED_DIM` (provider `none` means `precomputed/...`).
+  - `embed.New` returns "not implemented" for `llamacpp` and `ollama` until Phase 5. The `embed.Embedder` interface has `Embed(kind)`, `Chunk(maxTokens)` and `Tokenizer()`.
+  - `memoryctl` ingest JSONL lines are `memory.v1.EventRecord` (`{"namespace","profile_id","event":{...}}`).
+  - Go relinks whenever `libmemory.a` changes, via `-ldflags -X nativeBuildID=<hash>`. Use the Makefile targets rather than bare `go test`.
+  - The CPU backend is single-threaded. Whether to add a multi-threaded baseline is still open; decide before Phase 6.
+- **Known limitation:** every write does a full rebuild from SQLite, which is O(N). Bulk bench ingest must use large `mem_append` batches, or an incremental merge needs adding before Phase 6.
+- **Remaining:**
+  - Phase 5: llama-server embedder, tokenizer chunking, labeled fixture, `make bench-real`.
+  - Phase 6: bench matrix on the M2.
+  - Phase 7: `make report`, `docs/decision.md`, README, `make verify`, `make doctor` (it exists but needs to check go/metal properly), `make bench`, `make bench-real`.
+- **Next step:** Phase 5.
+  - Write `scripts/embed-server.sh` (llama-server `--embeddings` on 127.0.0.1:8092 with nomic-embed-text-v1.5 GGUF via `-hf`; record the file SHA-256).
+  - Implement `internal/embed` `llamacpp`: `/v1/embeddings` with `search_document:`/`search_query:` prefixes, and `/tokenize` with `with_pieces` to map tokens to byte offsets, then chunk at ≤256 tokens on UTF-8 boundaries.
+  - Add `fixtures/real/` with authored conversations and at least 30 labeled queries, and a `bench/real` Go program that reports Recall@5/10, MRR and per-query results for cpu and metal.
