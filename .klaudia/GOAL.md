@@ -141,14 +141,19 @@ make bench && make bench-real && make report && test -s docs/decision.md
     - Every provider and model gives identical results on CPU and Metal, with 0 cross-namespace hits.
 - **Benchmarks:**
   - `bench/matrix` (`make bench`, `bench-quick`, `bench-contention`).
-  - Clean-machine matrix `bench/results/20261130T111610Z-0e663e0`: 0 errors, swap flat.
-    - Metal is 1.41–1.77× at 64K+ per-query p95, and CPU wins at 4K.
-    - Sustained: cpu 113 vs metal 192 QPS, p95 59 vs 68 ms.
-    - 1M×768 skipped by budget.
+  - Three full matrix runs of the same engine code: f32a1bb (dirty machine), 0e663e0 and d3dd439 (final Verify).
+    - All three have 0 errors, swap flat, and 1M×768 skipped by budget.
+    - Metal per-query p95 at 64K+: 1.2–1.8×; CPU wins at 4K.
+    - Sustained in the final run: cpu 105 vs metal 178 QPS.
   - Contention via `lfm` (`20261130T114815Z-d90304d`): p95 roughly doubles under load, and Metal's edge mostly vanishes at 256K.
 - **Decision:**
-  - `docs/gates.md` (fixed) → `make report` → `docs/decision.md`: **ITERATE (provisional)**.
-  - Correctness, product signal, quality and on-M2 pass. Practical fails only on Metal ≥2× (best 1.76×).
+  - `docs/gates.md` (fixed, plus rule 11) → `make report` → `docs/decision.md`: **ITERATE (provisional)**.
+  - Correctness, product signal, quality and on-M2 pass. Practical fails only on Metal ≥2×.
+  - Rule 11 (reproducibility):
+    - **Why it was added:** the final run's lone 2.55× case (1M×384 ns10) was driven by CPU p95 tail spikes and measured 1.55× and 1.57× in the earlier runs.
+    - **What it does:** it implements the PRD's own "pass with reproducible data" clause, which the report had not checked.
+    - **How it is recorded:** the reason it was added is written in `docs/gates.md`, and `docs/decision.md` shows the single-run pass as a sensitivity.
+- **Verify block:** passed end to end at HEAD d3dd439 (`build/verify-final.log`: doctor, build, test, sanitize, test-metal, verify, embed server, bench, bench-real, report). `make report` was re-run at fdcff54 and passes (verify + sanitize + tsan).
 - **Housekeeping:**
   - The user chose to keep the lfm contention results; a hosted DeepSeek endpoint was considered and declined.
   - Ollama is installed but not running.
