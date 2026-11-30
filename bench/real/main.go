@@ -183,7 +183,7 @@ func cmdOut(name string, args ...string) string {
 
 func environment() map[string]string {
 	sha := cmdOut("git", "rev-parse", "--short", "HEAD")
-	if cmdOut("git", "status", "--porcelain") != "" {
+	if cmdOut("git", "status", "--porcelain", "--untracked-files=no") != "" {
 		sha += "-dirty"
 	}
 	e := map[string]string{
