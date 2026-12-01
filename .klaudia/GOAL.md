@@ -59,7 +59,7 @@ Success is shown end to end: two separate headless `klaudia` runs (the harness i
   `make test`, `sanitize`, `tsan` and `test-metal` all pass.
 
 ### Phase 2 — Live multi-agent test with klaudia (headless)
-- [ ] `scripts/mcp-klaudia-demo.sh` (and `make demo-mcp`):
+- [x] `scripts/mcp-klaudia-demo.sh` (and `make demo-mcp`):
   - starts the embedding server and a `memoryd` with real-text mode on a temp database;
   - creates a scratch project whose `.mcp.json` defines the memory server for agent `alice`, and a second scratch project for agent `bob`, both pointing at the same `/mcp`;
   - runs `klaudia -p` in alice's project to remember a specific team fact and a private fact, then `klaudia -p` in bob's project to recall it;
@@ -67,7 +67,7 @@ Success is shown end to end: two separate headless `klaudia` runs (the harness i
   - prints PASS/FAIL and cleans up.
 
   It needs `klaudia` on PATH, the model credentials klaudia already uses, and a local embedding provider; if any is missing it fails clearly.
-- [ ] The demo has been run successfully on this machine; output and the exact commands are recorded in `docs/mcp-demo.md`.
+- [x] The demo has been run successfully on this machine; output and the exact commands are recorded in `docs/mcp-demo.md`.
 
 ### Phase 3 — Packaging and docs
 - [ ] `sdk/python` has a `pyproject.toml` (stdlib-only, no runtime dependencies, Python ≥ 3.10). `pip install -e sdk/python` works in a temporary venv, and `make sdk-test` still passes.
@@ -85,7 +85,7 @@ scripts/embed-server.sh start && make demo-mcp
 ## Progress
 
 - [x] Phase 1 — `/mcp` endpoint in memoryd (go-sdk v1.8.0): identity → namespaces, remember/recall/forget/memory_stats, framing, limits, Go integration tests
-- [ ] Phase 2 — Live multi-agent test with headless klaudia (`make demo-mcp`), recorded in `docs/mcp-demo.md`
+- [x] Phase 2 — Live multi-agent test with headless klaudia (`make demo-mcp`), recorded in `docs/mcp-demo.md`
 - [ ] Phase 3 — Python SDK pip-installable, README "shared memory in 5 minutes", `make verify`
 
 ### Notes
@@ -103,9 +103,11 @@ scripts/embed-server.sh start && make demo-mcp
   - New native `mem_namespace_stats` (ABI v4).
   - 4 integration tests with the go-sdk client against the real `httpapi` handler.
   - `make test`, `sanitize`, `tsan`, `test-metal` and `sdk-test` all pass.
-- **Next step: Phase 2, live klaudia test.**
-  1. Start the embedding server, then `memoryd` with `MEMORY_EMBED_PROVIDER=llamacpp` on a temp DB.
-  2. Create two scratch project dirs, each with `.mcp.json`: `{"mcpServers":{"memory":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"X-Memory-Agent":"alice"}}}}` (bob likewise).
-  3. Run `klaudia -p "…" --allow-host-changes --output-format stream-json --verbose` in alice's dir to remember a team fact and a private fact, then in bob's dir to recall.
-  4. Verify via the stream-json tool events plus a direct `/v1/search` check.
-  5. Wrap it in `scripts/mcp-klaudia-demo.sh` and `make demo-mcp`; record the output in `docs/mcp-demo.md`.
+- **Phase 2 done (6c12e57):** `scripts/mcp-klaudia-demo.sh` / `make demo-mcp` PASS. Recorded in `docs/mcp-demo.md`: klaudia 2.1.66, claude-opus-5-5; bob recalled alice's team fact (author=alice); her private fact never reached bob.
+  - **klaudia bug found:** `inputSchemaParam` in `pkg/agent/loop.go` drops `input_schema` for parameterless MCP tools, so the API rejects every request.
+  - Workaround here: `memory_stats` has an optional `scope`, and a test asserts every tool has non-empty `properties`.
+  - The bug was reported to the user and needs a fix in the klaudia repo (not changed here).
+- **Next step: Phase 3.**
+  1. Add `sdk/python/pyproject.toml` (stdlib, Python ≥ 3.10, no dependencies) and verify `pip install -e sdk/python` in a temp venv under `.run/`.
+  2. Add the README section "Shared memory for your agents in 5 minutes": embed server → `memoryd` → `.mcp.json` for klaudia and Claude Code (`{"type":"http","url":"http://127.0.0.1:7700/mcp","headers":{"X-Memory-Agent":"<name>"}}`), the tools, scopes, trust model and injection framing. Document `MEMORY_MCP` and `MEMORY_MCP_TEAM` in the env table.
+  3. Run `make verify` and `sdk-test`, then tick Phase 3.
