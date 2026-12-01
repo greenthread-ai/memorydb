@@ -152,6 +152,18 @@ func TestToolsAndAnnotations(t *testing.T) {
 	if !got["recall"].Annotations.ReadOnlyHint || !got["memory_stats"].Annotations.ReadOnlyHint {
 		t.Error("recall and memory_stats must be read-only")
 	}
+	// Every tool advertises non-empty properties: clients that build the model
+	// API's input_schema from "properties" alone (klaudia 2.1.66) otherwise drop
+	// the schema and the model API rejects the whole request.
+	for name, tl := range got {
+		b, _ := json.Marshal(tl.InputSchema)
+		var sch struct {
+			Properties map[string]any `json:"properties"`
+		}
+		if json.Unmarshal(b, &sch) != nil || len(sch.Properties) == 0 {
+			t.Errorf("tool %s advertises no input properties: %s", name, b)
+		}
+	}
 	if got["remember"].Annotations.ReadOnlyHint || got["forget"].Annotations.DestructiveHint == nil || !*got["forget"].Annotations.DestructiveHint {
 		t.Error("remember must not be read-only; forget must be destructive")
 	}
@@ -213,8 +225,13 @@ func TestSharedTeamPrivateIsolationAndForget(t *testing.T) {
 	}
 	// Stats per agent scope.
 	st, _ := call[StatsOut](t, alice, "memory_stats", map[string]any{})
-	if st.Agent != "alice" || st.Private.Namespace != "agent/alice" || st.Private.Events != 1 || st.Team.Events != 0 || st.Backend == "" {
+	if st.Agent != "alice" || st.Private == nil || st.Team == nil || st.Private.Namespace != "agent/alice" ||
+		st.Private.Events != 1 || st.Team.Events != 0 || st.Backend == "" {
 		t.Fatalf("stats %+v", st)
+	}
+	tst, _ := call[StatsOut](t, alice, "memory_stats", map[string]any{"scope": "team"})
+	if tst.Private != nil || tst.Team == nil || tst.Team.Namespace != "team" {
+		t.Fatalf("team-scope stats %+v", tst)
 	}
 }
 

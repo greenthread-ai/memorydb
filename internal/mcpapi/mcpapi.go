@@ -177,7 +177,12 @@ type ForgetOut struct {
 	Deleted bool `json:"deleted"`
 }
 
-type StatsIn struct{}
+// StatsIn has an optional parameter on purpose: some clients (e.g. klaudia
+// 2.1.66) build the API input_schema from "properties" alone and drop it for
+// a parameterless tool, which makes the model API reject every request.
+type StatsIn struct {
+	Scope string `json:"scope,omitempty" jsonschema:"all (default), private or team"`
+}
 
 type ScopeStats struct {
 	Namespace string `json:"namespace"`
@@ -186,11 +191,11 @@ type ScopeStats struct {
 }
 
 type StatsOut struct {
-	Agent   string     `json:"agent"`
-	Private ScopeStats `json:"private"`
-	Team    ScopeStats `json:"team"`
-	Backend string     `json:"backend"`
-	Profile string     `json:"profile"`
+	Agent   string      `json:"agent"`
+	Private *ScopeStats `json:"private,omitempty"`
+	Team    *ScopeStats `json:"team,omitempty"`
+	Backend string      `json:"backend"`
+	Profile string      `json:"profile"`
 }
 
 // dataNote frames recalled text as data. Memory is written by other agents,
@@ -344,14 +349,30 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 		Name:        "memory_stats",
 		Description: "Counts of notes in your private and team memory, plus the engine backend and embedding profile.",
 		Annotations: &mcp.ToolAnnotations{Title: "Memory stats", ReadOnlyHint: true, OpenWorldHint: boolp(false)},
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ StatsIn) (*mcp.CallToolResult, StatsOut, error) {
-		out := StatsOut{Agent: agent, Private: ScopeStats{Namespace: sc.private}, Team: ScopeStats{Namespace: sc.team}}
-		var err error
-		if out.Private.Events, out.Private.Vectors, err = svc.NamespaceStats(ctx, sc.private); err != nil {
-			return nil, StatsOut{}, toolErr(err)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in StatsIn) (*mcp.CallToolResult, StatsOut, error) {
+		out := StatsOut{Agent: agent}
+		wantPriv, wantTeam := true, true
+		switch in.Scope {
+		case "", "all":
+		case "private":
+			wantTeam = false
+		case "team":
+			wantPriv = false
+		default:
+			return nil, StatsOut{}, fmt.Errorf("scope must be all, private or team, got %q", in.Scope)
 		}
-		if out.Team.Events, out.Team.Vectors, err = svc.NamespaceStats(ctx, sc.team); err != nil {
-			return nil, StatsOut{}, toolErr(err)
+		var err error
+		if wantPriv {
+			out.Private = &ScopeStats{Namespace: sc.private}
+			if out.Private.Events, out.Private.Vectors, err = svc.NamespaceStats(ctx, sc.private); err != nil {
+				return nil, StatsOut{}, toolErr(err)
+			}
+		}
+		if wantTeam {
+			out.Team = &ScopeStats{Namespace: sc.team}
+			if out.Team.Events, out.Team.Vectors, err = svc.NamespaceStats(ctx, sc.team); err != nil {
+				return nil, StatsOut{}, toolErr(err)
+			}
 		}
 		st, err := svc.Stats(ctx, &pb.StatsRequest{})
 		if err != nil {

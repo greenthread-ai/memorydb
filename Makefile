@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents bench-agents clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents bench-agents demo-mcp clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity test_delta test_concurrency
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-large bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-large bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents demo-mcp
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -133,6 +133,11 @@ bench-agents: go-build
 	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -build-only -sizes $(AGENT_SIZES) -dims 384 -layouts 1
 	MEMORYD=$(CURDIR)/bin/memoryd $(PYTHON) bench/agents/bench.py --sizes $(AGENT_SIZES) --agents $(AGENT_LEVELS) \
 	  --backends $(AGENT_BACKENDS) $(AGENT_ARGS)
+
+# Live MCP demo: two headless klaudia agents share memory through memoryd's /mcp
+# (needs klaudia + model credentials + llama-server). See docs/mcp-demo.md.
+demo-mcp: go-build
+	scripts/mcp-klaudia-demo.sh
 
 # Real-mode quality evaluation: needs the local embedding provider
 # (scripts/embed-server.sh start). Never silently skipped.
