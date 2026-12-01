@@ -79,11 +79,11 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
   It reports cross-process write-to-recall latency (p50/p95/p99), recall latency, throughput and errors. Results go in `bench/results/<run-id>/`.
 
 ### Phase 4 — Re-benchmark and decision
-- [ ] `make bench` (same matrix as V0, plus write-to-searchable and concurrency sections) runs on the M2 at HEAD. Chrome, Slack and the VM are closed and the run notes say so.
-- [ ] An opt-in large tier, `make bench-large`, runs 1M×768 and 2M×384 at batch 1, with `-budget-mib` up to 6144.
+- [x] `make bench` (same matrix as V0, plus write-to-searchable and concurrency sections) runs on the M2 at HEAD. Chrome, Slack and the VM are closed and the run notes say so.
+- [x] An opt-in large tier, `make bench-large`, runs 1M×768 and 2M×384 at batch 1, with `-budget-mib` up to 6144.
   - The available-memory guards stay. Cases that don't fit are skipped with a reason, never pushed into swap.
-- [ ] `make bench-real` and `make bench-agents` are rerun.
-- [ ] `make report` regenerates `docs/decision.md` with the **unchanged** gates.
+- [x] `make bench-real` and `make bench-agents` are rerun.
+- [x] `make report` regenerates `docs/decision.md` with the **unchanged** gates.
   - A new "V0.1 measurements" section covers write-to-searchable, concurrent search, the agent benchmark, the large tier, and a comparison with V0.
   - It gives an explicit recommendation on whether the batched-GPU optimisation cycle is worth doing.
 - [x] The README documents the Python SDK, the demo, `bench-agents` and `bench-large`.
@@ -102,7 +102,7 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 - [x] Phase 1 — Incremental snapshot: base + delta + tombstones + in-memory compaction, parity vs full rebuild, write-to-searchable < 10 ms
 - [ ] Phase 2 — Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
 - [x] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
-- [ ] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
+- [x] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
 
 ### Notes
 
@@ -160,7 +160,20 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - V0.1 measurements section in `docs/decision.md` (`bench/report/v01.go`): write-to-searchable vs V0 baseline d3dd439, concurrency, sustained, agents, large tier. The batched-GPU recommendation stays **Pending** until agents, large-tier and V0.1 concurrency evidence all exist.
   - README updated (SDK, demo, targets, layout, V0.1 behaviour).
 - **Still open:** the Phase 2 throughput criterion. It needs the user's decision (accept the memory-bandwidth ceiling / re-scope / FP16 experiment).
-- **Next step: the clean-machine run.** It needs the user. Available memory is ~4 GiB with apps open; `bench-large` 1M×768 needs ~5.5 GiB free.
-  1. Ask the user to close Chrome, Slack, the VM etc. and to confirm.
-  2. Then run, in the background with notes: `make doctor build test sanitize tsan test-metal verify sdk-test`, start the embed server, then `make bench`, `bench-large`, `bench-agents`, `bench-real`, `report`.
-  3. Commit the results and the regenerated `docs/decision.md`, and tick the Phase 4 items that are measured.
+- **Phase 4 done (9b5b4b5):** clean-machine Verify block PASS (`build/verify-v01.log`, 1 h 14 m). Chrome, Slack, Teams and the VM were closed; ~8 GiB available; 5.2 GB stale swap.
+  - **Write to searchable at 256K×384:** 0.26–0.28 ms ack; 7.99 ms cpu / 5.57 ms metal including a verifying full scan, vs V0's 1.6–2.0 s. That's the formal `make bench` record for the Phase 1 criterion.
+  - **Sustained, 4 clients, 256K:**
+
+    | backend | V0 | V0.1 |
+    |---|---|---|
+    | cpu | 105 QPS, p95 48 ms | 140 QPS, p95 35 ms |
+    | metal | 178 QPS, p95 57 ms | 187 QPS, p95 33 ms |
+
+  - **Native concurrency:** CPU 4-client scaling at 64K is 1.83× (bandwidth-bound) and 2.49× at 4K. Metal stays flat at 0.9–1.1× at 64K+.
+  - **Large tier:** Metal is 1.84× (1M×384), 1.70× (1M×768) and 1.70× (2M×384). 2M×768 was skipped (6.02 GiB exceeds the 6 GiB budget).
+  - **Agents (16 at 256K):** Metal sustains 1.37× CPU throughput, with p95 recall 97 vs 179 ms.
+  - **`docs/decision.md`:** gates unchanged, so ITERATE (provisional). The batched-GPU cycle is **Recommended** (2 of 3 signals: agents and concurrency; the large-tier 1.70× is below 1.8×).
+- **Only open item: the Phase 2 throughput criterion** (≥ 2.5× 4-client CPU throughput at 64K×384; measured 1.83–2.09×). The cause is the memory-bandwidth ceiling, not the engine: cache-resident 4K reaches 2.5–3.1×, and 4 threads stream ~97 GB/s of the M2's ~100 GB/s.
+  - This needs the user's decision: accept it as a hardware finding (criterion stays unmet, documented), re-scope it to a cache-resident corpus, or allow an FP16 experiment (out of current scope).
+  - The goal can't be marked complete until then.
+- **Next step:** get the user's decision on the Phase 2 criterion. If FP16 or batched scoring is chosen, that becomes the single optimization cycle (the batched-GPU cycle is already recommended by the report).
