@@ -55,6 +55,9 @@ type options struct {
 	BuildFlags      string
 	MemoryHeadroom  uint64
 	ServiceDatasets []string
+	ConcDatasets    []string
+	ConcClients     []int
+	ConcDuration    time.Duration
 }
 
 func parseInts(s string) []int {
@@ -103,6 +106,10 @@ func main() {
 	flag.BoolVar(&o.Service, "service", true, "run service-level HTTP/gRPC benchmark")
 	flag.StringVar(&svc, "service-datasets", "n65536-d768-ns1,n262144-d384-ns1", "datasets for service/append benchmarks")
 	flag.BoolVar(&o.Append, "append", true, "run append-to-searchable benchmark")
+	var conc, concClients string
+	flag.StringVar(&conc, "concurrency-datasets", "n4096-d384-ns1,n65536-d384-ns1,n262144-d384-ns1", "datasets for the concurrent-search benchmark ('' = skip)")
+	flag.StringVar(&concClients, "concurrency-clients", "1,2,4,8", "closed-loop client counts")
+	flag.DurationVar(&o.ConcDuration, "concurrency-duration", 5*time.Second, "measurement time per client level per run")
 	flag.DurationVar(&o.Sustain, "sustain", 10*time.Minute, "sustained run duration per backend (0 = skip)")
 	flag.StringVar(&o.SustainDataset, "sustain-dataset", "n262144-d384-ns1", "dataset for sustained run")
 	flag.IntVar(&o.SustainClients, "sustain-clients", 4, "closed-loop clients in sustained run")
@@ -115,6 +122,7 @@ func main() {
 	flag.Parse()
 	o.Sizes, o.Dims, o.Layouts, o.Batches = parseInts(sizes), parseInts(dims), parseInts(layouts), parseInts(batches)
 	o.Backends, o.ServiceDatasets = splitList(backends), splitList(svc)
+	o.ConcDatasets, o.ConcClients = splitList(conc), parseInts(concClients)
 	o.Budget = budgetMiB << 20
 	o.MemoryHeadroom = headroomMiB << 20
 	if err := run(&o); err != nil {
@@ -234,6 +242,7 @@ type report struct {
 	Parity      []parityResult    `json:"parity"`
 	Append      []appendResult    `json:"append"`
 	Service     []serviceResult   `json:"service"`
+	Concurrency []concResult      `json:"concurrency"`
 	Sustained   []sustainResult   `json:"sustained"`
 	Contention  *contentionResult `json:"contention,omitempty"`
 	PeakRSS     uint64            `json:"process_peak_rss_bytes"`
@@ -303,6 +312,15 @@ func run(o *options) error {
 			} else {
 				b.skip("append "+name, "dataset not built in this run")
 			}
+		}
+	}
+	for _, name := range o.ConcDatasets {
+		if d := b.sets[name]; d != nil {
+			if err := b.concurrency(d); err != nil {
+				return err
+			}
+		} else {
+			b.skip("concurrency "+name, "dataset not built in this run")
 		}
 	}
 	if o.Service {

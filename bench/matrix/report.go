@@ -123,6 +123,15 @@ func markdownReport(r *report) string {
 		fmt.Fprintf(&b, "\n%s.\n", r.Append[0].Note)
 	}
 
+	if len(r.Concurrency) > 0 {
+		fmt.Fprintf(&b, "\n## Concurrent search (closed loop, one handle, median across runs)\n\n| dataset | backend | clients | QPS | vs 1 client | p50 ms | p95 ms | p99 ms | errors |\n|---|---|---|---|---|---|---|---|---|\n")
+		for _, c := range r.Concurrency {
+			for _, lv := range c.Levels {
+				fmt.Fprintf(&b, "| %s | %s | %d | %.0f | %.2fx | %.3f | %.3f | %.3f | %d |\n", c.Dataset, c.Backend, lv.Clients, lv.MedQPS, lv.Scaling, lv.MedP50, lv.MedP95, lv.MedP99, lv.Errors)
+			}
+		}
+	}
+
 	if len(r.Service) > 0 {
 		fmt.Fprintf(&b, "\n## Service level (loopback TCP, sequential client, median across runs)\n\n| dataset | backend | transport | query | p50 ms | p95 ms | p99 ms | errors | note |\n|---|---|---|---|---|---|---|---|---|\n")
 		for _, s := range r.Service {

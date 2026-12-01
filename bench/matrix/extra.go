@@ -600,3 +600,113 @@ func llmRSS() uint64 {
 	}
 	return total
 }
+
+// ---------------------------------------------------------------- concurrency
+
+type concLevel struct {
+	Clients int       `json:"clients"`
+	QPS     []float64 `json:"qps_runs"`
+	P50     []float64 `json:"p50_ms_runs"`
+	P95     []float64 `json:"p95_ms_runs"`
+	P99     []float64 `json:"p99_ms_runs"`
+	MedQPS  float64   `json:"median_qps"`
+	MedP50  float64   `json:"median_p50_ms"`
+	MedP95  float64   `json:"median_p95_ms"`
+	MedP99  float64   `json:"median_p99_ms"`
+	Scaling float64   `json:"qps_vs_1_client"`
+	Errors  int       `json:"errors"`
+}
+
+type concResult struct {
+	Dataset  string      `json:"dataset"`
+	Backend  string      `json:"backend"`
+	Duration string      `json:"duration_per_level"`
+	Levels   []concLevel `json:"levels"`
+}
+
+// concurrency runs closed-loop native searches with 1..N goroutines (each
+// a separate cgo caller) sharing one handle, per backend, for a fixed time
+// per level, repeated o.Runs times with rotating backend order.
+func (b *bench) concurrency(d *dataset) error {
+	qs := b.queries[d.Dim]
+	res := map[string]*concResult{}
+	for run := 0; run < b.o.Runs; run++ {
+		for _, be := range rotate([]string{"cpu", "metal"}, run) {
+			if !contains(b.o.Backends, be) {
+				continue
+			}
+			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+			if err != nil {
+				return err
+			}
+			for w := 0; w < b.o.Warmup; w++ {
+				_, _ = db.Search(memory.SearchRequest{Namespace: "ns0", Query: qs[w], TopK: 10})
+			}
+			cr := res[be]
+			if cr == nil {
+				cr = &concResult{Dataset: d.name(), Backend: be, Duration: b.o.ConcDuration.String()}
+				for _, c := range b.o.ConcClients {
+					cr.Levels = append(cr.Levels, concLevel{Clients: c})
+				}
+				res[be] = cr
+			}
+			for li, clients := range b.o.ConcClients {
+				var mu sync.Mutex
+				var lat []float64
+				var errs atomic.Int64
+				deadline := time.Now().Add(b.o.ConcDuration)
+				start := time.Now()
+				var wg sync.WaitGroup
+				for c := 0; c < clients; c++ {
+					wg.Add(1)
+					go func(c int) {
+						defer wg.Done()
+						local := make([]float64, 0, 4096)
+						for i := 0; time.Now().Before(deadline); i++ {
+							t := time.Now()
+							r, err := db.Search(memory.SearchRequest{Namespace: nsFor(d, i), Query: qs[(c*7919+i)%len(qs)], TopK: 10})
+							if err != nil || len(r.Hits) == 0 {
+								errs.Add(1)
+								continue
+							}
+							local = append(local, ms(time.Since(t)))
+						}
+						mu.Lock()
+						lat = append(lat, local...)
+						mu.Unlock()
+					}(c)
+				}
+				wg.Wait()
+				el := time.Since(start).Seconds()
+				lv := &cr.Levels[li]
+				lv.QPS = append(lv.QPS, float64(len(lat))/el)
+				lv.P50 = append(lv.P50, pct(lat, 50))
+				lv.P95 = append(lv.P95, pct(lat, 95))
+				lv.P99 = append(lv.P99, pct(lat, 99))
+				lv.Errors += int(errs.Load())
+			}
+			db.Close()
+		}
+	}
+	for _, be := range []string{"cpu", "metal"} {
+		cr := res[be]
+		if cr == nil {
+			continue
+		}
+		for i := range cr.Levels {
+			lv := &cr.Levels[i]
+			lv.MedQPS, lv.MedP50, lv.MedP95, lv.MedP99 = median(lv.QPS), median(lv.P50), median(lv.P95), median(lv.P99)
+			if cr.Levels[0].MedQPS > 0 {
+				lv.Scaling = lv.MedQPS / cr.Levels[0].MedQPS
+			}
+			b.rep.TotalErrors += lv.Errors
+		}
+		b.rep.Concurrency = append(b.rep.Concurrency, *cr)
+		var parts []string
+		for _, lv := range cr.Levels {
+			parts = append(parts, fmt.Sprintf("%dc %.0f qps (%.2fx) p95 %.2f ms", lv.Clients, lv.MedQPS, lv.Scaling, lv.MedP95))
+		}
+		b.logf("concurrency %s %s: %s", d.name(), be, strings.Join(parts, "; "))
+	}
+	return nil
+}
