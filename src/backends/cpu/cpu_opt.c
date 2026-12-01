@@ -17,7 +17,6 @@
 
 typedef struct cpu_opt_snapshot {
     const float *matrix;
-    float *scores;
     uint64_t rows;
     uint32_t dim;
 } cpu_opt_snapshot;
@@ -46,7 +45,7 @@ static mem_status cpu_opt_load(void *state, const mem_snapshot_view *view, void 
         return MEM_ERR_RESOURCE;
     }
     *s = (cpu_opt_snapshot){
-        .matrix = view->matrix, .scores = view->scores, .rows = view->rows, .dim = view->dim};
+        .matrix = view->matrix, .rows = view->rows, .dim = view->dim};
     *snap = s;
     return MEM_OK;
 }
@@ -79,21 +78,23 @@ static inline float dot(const float *a, const float *b, size_t n) {
 }
 
 static mem_status cpu_opt_score(void *state, void *snap, const float *query,
-                                const mem_row_range *ranges, uint32_t nranges,
-                                mem_backend_timing *timing, char *msg, size_t msg_len) {
+                                const mem_row_range *ranges, uint32_t nranges, float *out,
+                                size_t out_alloc, mem_backend_timing *timing, char *msg,
+                                size_t msg_len) {
     (void)state;
     (void)msg;
     (void)msg_len;
     const cpu_opt_snapshot *s = snap;
     const size_t dim = s->dim;
+    size_t k = 0;
     for (uint32_t r = 0; r < nranges; r++) {
         const uint64_t lo = ranges[r].lo, hi = ranges[r].hi;
-        if (lo > hi || hi > s->rows) {
+        if (lo > hi || hi > s->rows || (hi - lo) > out_alloc / sizeof(float) - k) {
             return MEM_ERR_INTERNAL;
         }
         const float *row = s->matrix + (size_t)lo * dim;
         for (uint64_t i = lo; i < hi; i++, row += dim) {
-            s->scores[i] = dot(row, query, dim);
+            out[k++] = dot(row, query, dim);
         }
     }
     *timing = (mem_backend_timing){0};

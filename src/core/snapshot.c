@@ -15,13 +15,12 @@
 /* ------------------------------------------------------------ sizing */
 
 static bool sizes(uint64_t cap_rows, uint32_t dim, uint64_t groups, uint64_t nns,
-                  uint64_t string_bytes, size_t *mat, size_t *sc, size_t *ids, size_t *tomb,
-                  size_t *ns, size_t *conv, size_t *runs) {
+                  uint64_t string_bytes, size_t *mat, size_t *ids, size_t *tomb, size_t *ns,
+                  size_t *conv, size_t *runs) {
     size_t r = (size_t)cap_rows, cells;
     if (cap_rows > SIZE_MAX / 64 || groups > SIZE_MAX / 64 || nns > groups + 1 ||
         string_bytes > SIZE_MAX / 2 || !mem_mul_size(r, dim, &cells) ||
-        !mem_mul_size(cells, sizeof(float), mat) || !mem_mul_size(r, sizeof(float), sc) ||
-        !mem_mul_size(r, sizeof(int64_t), ids)) {
+        !mem_mul_size(cells, sizeof(float), mat) || !mem_mul_size(r, sizeof(int64_t), ids)) {
         return false;
     }
     *tomb = (r + 63) / 64 * sizeof(uint64_t);
@@ -29,23 +28,21 @@ static bool sizes(uint64_t cap_rows, uint32_t dim, uint64_t groups, uint64_t nns
     *conv = (size_t)(groups ? groups : 1) * sizeof(mem_conv_range);
     *runs = MEM_DELTA_MAX_RUNS * sizeof(mem_delta_run);
     *mat = mem_round_page(*mat);
-    *sc = mem_round_page(*sc);
-    return *mat != SIZE_MAX && *sc != SIZE_MAX;
+    return *mat != SIZE_MAX;
 }
 
 bool mem_snapshot_estimate(uint64_t rows, uint32_t dim, uint64_t groups, uint64_t string_bytes,
                            size_t *out) {
-    size_t mat, sc, ids, tomb, ns, conv, runs, total = sizeof(mem_snapshot);
+    size_t mat, ids, tomb, ns, conv, runs, total = sizeof(mem_snapshot);
     if (rows > UINT64_MAX / 2) {
         return false;
     }
     uint64_t cap = rows + mem_delta_capacity(rows);
-    if (!sizes(cap, dim, groups, groups, string_bytes, &mat, &sc, &ids, &tomb, &ns, &conv,
-               &runs)) {
+    if (!sizes(cap, dim, groups, groups, string_bytes, &mat, &ids, &tomb, &ns, &conv, &runs)) {
         return false;
     }
-    return mem_add_size(total, mat, &total) && mem_add_size(total, sc, &total) &&
-           mem_add_size(total, ids, &total) && mem_add_size(total, tomb, &total) &&
+    return mem_add_size(total, mat, &total) && mem_add_size(total, ids, &total) &&
+           mem_add_size(total, tomb, &total) &&
            mem_add_size(total, ns, &total) && mem_add_size(total, conv, &total) &&
            mem_add_size(total, runs, &total) &&
            mem_add_size(total, (size_t)string_bytes + 1, &total) && (*out = total, true);
@@ -68,7 +65,6 @@ static void snapshot_free(mem_db *db, mem_snapshot *s) {
         }
     }
     mem_tfree(&db->alloc, s->matrix, s->matrix_alloc);
-    mem_tfree(&db->alloc, s->scores, s->scores_alloc);
     mem_tfree(&db->alloc, s->chunk_ids, s->chunk_ids_alloc);
     mem_tfree(&db->alloc, s->tomb, s->tomb_alloc);
     mem_tfree(&db->alloc, s->ns, s->ns_alloc);
@@ -78,8 +74,27 @@ static void snapshot_free(mem_db *db, mem_snapshot *s) {
     mem_tfree(&db->alloc, s, sizeof *s);
 }
 
+/* Retires a snapshot that is no longer current: freed now if unpinned,
+ * otherwise by the last mem_snapshot_unpin. Caller holds mu. */
+static void retire(mem_db *db, mem_snapshot *s) {
+    if (s == NULL) {
+        return;
+    }
+    if (s->refs == 0) {
+        snapshot_free(db, s);
+    } else {
+        s->retired = true;
+    }
+}
+
+void mem_snapshot_unpin(mem_db *db, mem_snapshot *s) {
+    if (--s->refs == 0 && s->retired) {
+        snapshot_free(db, s);
+    }
+}
+
 void mem_snapshot_drop(mem_db *db) {
-    snapshot_free(db, db->snap);
+    retire(db, db->snap);
     db->snap = NULL;
     db->dirty = true;
 }
@@ -95,9 +110,9 @@ static mem_status snap_alloc(mem_db *db, uint64_t base, uint64_t min_delta, uint
         delta = min_delta;
     }
     uint64_t cap = base + delta;
-    size_t mat, sc, ids, tomb, ns, conv, runs;
-    if (cap < base || !sizes(cap, dim, groups, nns, string_bytes, &mat, &sc, &ids, &tomb, &ns,
-                             &conv, &runs)) {
+    size_t mat, ids, tomb, ns, conv, runs;
+    if (cap < base ||
+        !sizes(cap, dim, groups, nns, string_bytes, &mat, &ids, &tomb, &ns, &conv, &runs)) {
         return mem_fail(err, MEM_ERR_RESOURCE, "snapshot size overflows");
     }
     mem_snapshot *s = mem_talloc(&db->alloc, sizeof *s);
@@ -108,7 +123,6 @@ static mem_status snap_alloc(mem_db *db, uint64_t base, uint64_t min_delta, uint
     s->cap_rows = cap;
     s->dim = dim;
     s->matrix = mem_talloc_pages(&db->alloc, mat, &s->matrix_alloc);
-    s->scores = mem_talloc_pages(&db->alloc, sc, &s->scores_alloc);
     s->chunk_ids = mem_talloc(&db->alloc, ids);
     s->chunk_ids_alloc = s->chunk_ids ? ids : 0;
     s->tomb = mem_talloc(&db->alloc, tomb);
@@ -121,7 +135,7 @@ static mem_status snap_alloc(mem_db *db, uint64_t base, uint64_t min_delta, uint
     s->strings_alloc = s->strings ? (size_t)string_bytes + 1 : 0;
     s->runs = mem_talloc(&db->alloc, runs);
     s->runs_alloc = s->runs ? runs : 0;
-    if (s->matrix == NULL || s->scores == NULL || s->chunk_ids == NULL || s->tomb == NULL ||
+    if (s->matrix == NULL || s->chunk_ids == NULL || s->tomb == NULL ||
         s->ns == NULL || s->conv == NULL || s->strings == NULL || s->runs == NULL) {
         snapshot_free(db, s);
         goto budget;
@@ -139,7 +153,7 @@ budget:;
 }
 
 static void recount(mem_snapshot *s) {
-    s->total_bytes = sizeof *s + s->matrix_alloc + s->scores_alloc + s->chunk_ids_alloc +
+    s->total_bytes = sizeof *s + s->matrix_alloc + s->chunk_ids_alloc +
                      s->tomb_alloc + s->ns_alloc + s->conv_alloc + s->strings_alloc +
                      s->runs_alloc;
     for (uint32_t i = 0; i < s->nruns; i++) {
@@ -152,8 +166,6 @@ static mem_status load_backends(mem_db *db, mem_snapshot *s, mem_error *err) {
     mem_snapshot_view view = {
         .matrix = s->matrix,
         .matrix_alloc_bytes = s->matrix_alloc,
-        .scores = s->scores,
-        .scores_alloc_bytes = s->scores_alloc,
         .rows = s->cap_rows,
         .dim = s->dim,
     };
@@ -172,7 +184,7 @@ static mem_status load_backends(mem_db *db, mem_snapshot *s, mem_error *err) {
 /* Installs s as the current snapshot (freeing any previous one). */
 static void install(mem_db *db, mem_snapshot *s) {
     recount(s);
-    snapshot_free(db, db->snap);
+    retire(db, db->snap);
     db->snap = s;
     db->dirty = false;
     db->snap_groups = (uint64_t)s->conv_count + s->nruns;
@@ -464,7 +476,7 @@ static int seg_cmp(const void *a, const void *b) {
 }
 
 static uint64_t live_in(const mem_snapshot *s, uint64_t lo, uint64_t hi) {
-    if (s->tomb_count == 0) {
+    if (mem_tomb_count(s) == 0) {
         return hi - lo;
     }
     uint64_t n = 0;
@@ -549,7 +561,7 @@ static mem_status compact(mem_db *db, uint64_t extra, mem_error *err) {
             pg = g;
         }
         for (uint64_t r = g->lo; r < g->hi; r++) {
-            if (old->tomb_count > 0 && mem_tomb_get(old, r)) {
+            if (mem_tomb_count(old) > 0 && mem_tomb_get(old, r)) {
                 continue;
             }
             memcpy(s->matrix + (size_t)row * dim, old->matrix + (size_t)r * dim,
@@ -710,13 +722,13 @@ mem_status mem_snapshot_tombstone(mem_db *db, const char *ns, const char *conv,
                             (long long)chunk_ids[i]);
         }
         if (!mem_tomb_get(s, row)) {
-            s->tomb[row >> 6] |= (uint64_t)1 << (row & 63);
-            s->tomb_count++;
+            __atomic_fetch_or(&s->tomb[row >> 6], (uint64_t)1 << (row & 63), __ATOMIC_RELAXED);
+            __atomic_store_n(&s->tomb_count, s->tomb_count + 1, __ATOMIC_RELAXED);
         }
     }
     uint64_t populated = s->rows + s->delta_rows;
     uint64_t limit = populated / 8 < MEM_DELTA_MIN_ROWS ? MEM_DELTA_MIN_ROWS : populated / 8;
-    if (s->tomb_count > limit) {
+    if (mem_tomb_count(s) > limit) {
         mem_error tmp = {{0}};
         mem_status st = compact(db, 0, &tmp);
         if (st == MEM_ERR_RESOURCE) {

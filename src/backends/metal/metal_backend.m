@@ -15,7 +15,7 @@
 #include "dot_metal_src.h" /* generated from dot.metal: mem_dot_metal[], mem_dot_metal_len */
 
 typedef struct {
-    uint32_t lo, rows, dim, vec4;
+    uint32_t lo, rows, dim, vec4, out_off;
 } DotParams;
 
 static const NSUInteger kSimdgroupsPerThreadgroup = 8;
@@ -25,7 +25,6 @@ static const NSUInteger kThreadsPerSimdgroup = 32;
 @property(nonatomic, strong) id<MTLDevice> device;
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, strong) id<MTLComputePipelineState> pipeline;
-@property(nonatomic, strong) id<MTLBuffer> queryBuf;
 @property(nonatomic, copy) NSString *deviceName;
 @end
 @implementation MemMetalState
@@ -33,7 +32,6 @@ static const NSUInteger kThreadsPerSimdgroup = 32;
 
 @interface MemMetalSnapshot : NSObject
 @property(nonatomic, strong) id<MTLBuffer> matrix;
-@property(nonatomic, strong) id<MTLBuffer> scores;
 @property(nonatomic) uint64_t rows;
 @property(nonatomic) uint32_t dim;
 @end
@@ -82,17 +80,14 @@ static mem_status metal_create(void **state, char *msg, size_t msg_len) {
             return MEM_ERR_UNAVAILABLE;
         }
         id<MTLCommandQueue> q = [dev newCommandQueue];
-        id<MTLBuffer> qb = [dev newBufferWithLength:MEM_MAX_DIM * sizeof(float)
-                                            options:MTLResourceStorageModeShared];
-        if (q == nil || qb == nil) {
-            snprintf(msg, msg_len, "command queue/buffer creation failed");
+        if (q == nil) {
+            snprintf(msg, msg_len, "command queue creation failed");
             return MEM_ERR_UNAVAILABLE;
         }
         MemMetalState *s = [MemMetalState new];
         s.device = dev;
         s.queue = q;
         s.pipeline = pso;
-        s.queryBuf = qb;
         s.deviceName = dev.name;
         *state = (__bridge_retained void *)s;
         return MEM_OK;
@@ -120,8 +115,7 @@ static mem_status metal_load(void *state, const mem_snapshot_view *view, void **
             snprintf(msg, msg_len, "snapshot has too many rows for the Metal kernel");
             return MEM_ERR_RESOURCE;
         }
-        if (view->matrix_alloc_bytes > s.device.maxBufferLength ||
-            view->scores_alloc_bytes > s.device.maxBufferLength) {
+        if (view->matrix_alloc_bytes > s.device.maxBufferLength) {
             snprintf(msg, msg_len, "snapshot (%zu bytes) exceeds Metal maxBufferLength (%lu)",
                      view->matrix_alloc_bytes, (unsigned long)s.device.maxBufferLength);
             return MEM_ERR_RESOURCE;
@@ -132,17 +126,12 @@ static mem_status metal_load(void *state, const mem_snapshot_view *view, void **
                                                      options:MTLResourceStorageModeShared |
                                                              MTLResourceCPUCacheModeDefaultCache
                                                  deallocator:nil];
-        id<MTLBuffer> sc = [s.device newBufferWithBytesNoCopy:view->scores
-                                                       length:view->scores_alloc_bytes
-                                                      options:MTLResourceStorageModeShared
-                                                  deallocator:nil];
-        if (m == nil || sc == nil) {
+        if (m == nil) {
             snprintf(msg, msg_len, "wrapping snapshot buffers failed");
             return MEM_ERR_RESOURCE;
         }
         MemMetalSnapshot *ms = [MemMetalSnapshot new];
         ms.matrix = m;
-        ms.scores = sc;
         ms.rows = view->rows;
         ms.dim = view->dim;
         *snap = (__bridge_retained void *)ms;
@@ -151,38 +140,52 @@ static mem_status metal_load(void *state, const mem_snapshot_view *view, void **
 }
 
 static mem_status metal_score(void *state, void *snap, const float *query,
-                              const mem_row_range *ranges, uint32_t nranges,
-                              mem_backend_timing *timing, char *msg, size_t msg_len) {
+                              const mem_row_range *ranges, uint32_t nranges, float *out,
+                              size_t out_alloc, mem_backend_timing *timing, char *msg,
+                              size_t msg_len) {
     @autoreleasepool {
         MemMetalState *s = (__bridge MemMetalState *)state;
         MemMetalSnapshot *ms = (__bridge MemMetalSnapshot *)snap;
         if (ms.dim > MEM_MAX_DIM) {
             return MEM_ERR_INTERNAL;
         }
-        uint32_t live = 0;
+        uint64_t total = 0;
         for (uint32_t r = 0; r < nranges; r++) {
             if (ranges[r].lo > ranges[r].hi || ranges[r].hi > ms.rows) {
                 return MEM_ERR_INTERNAL;
             }
-            live += ranges[r].hi > ranges[r].lo;
+            total += ranges[r].hi - ranges[r].lo;
         }
-        if (live == 0) {
+        if (total == 0) {
             *timing = (mem_backend_timing){0};
             return MEM_OK;
         }
+        if (total > out_alloc / sizeof(float) || total > UINT32_MAX) {
+            return MEM_ERR_INTERNAL;
+        }
         uint64_t t0 = now_ns();
-        memcpy(s.queryBuf.contents, query, (size_t)ms.dim * sizeof(float));
+        /* Per-call buffers: the caller's page-aligned output wrapped without
+         * copying, and a private copy of the query. Nothing mutable is shared
+         * between concurrent calls; the queue and pipeline are thread-safe. */
+        id<MTLBuffer> outBuf = [s.device newBufferWithBytesNoCopy:out
+                                                           length:out_alloc
+                                                          options:MTLResourceStorageModeShared
+                                                      deallocator:nil];
+        id<MTLBuffer> qBuf = [s.device newBufferWithBytes:query
+                                                   length:(NSUInteger)ms.dim * sizeof(float)
+                                                  options:MTLResourceStorageModeShared];
         id<MTLCommandBuffer> cb = [s.queue commandBufferWithUnretainedReferences];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-        if (cb == nil || enc == nil) {
+        if (outBuf == nil || qBuf == nil || cb == nil || enc == nil) {
             snprintf(msg, msg_len, "command buffer creation failed");
             return MEM_ERR_UNAVAILABLE;
         }
         [enc setComputePipelineState:s.pipeline];
         [enc setBuffer:ms.matrix offset:0 atIndex:0];
-        [enc setBuffer:s.queryBuf offset:0 atIndex:1];
-        [enc setBuffer:ms.scores offset:0 atIndex:2];
+        [enc setBuffer:qBuf offset:0 atIndex:1];
+        [enc setBuffer:outBuf offset:0 atIndex:2];
         /* One dispatch per range, one command buffer, one wait. */
+        uint32_t off = 0;
         for (uint32_t r = 0; r < nranges; r++) {
             if (ranges[r].hi == ranges[r].lo) {
                 continue;
@@ -190,7 +193,9 @@ static mem_status metal_score(void *state, void *snap, const float *query,
             DotParams p = {.lo = (uint32_t)ranges[r].lo,
                            .rows = (uint32_t)(ranges[r].hi - ranges[r].lo),
                            .dim = ms.dim,
-                           .vec4 = (ms.dim % 4 == 0) ? 1u : 0u};
+                           .vec4 = (ms.dim % 4 == 0) ? 1u : 0u,
+                           .out_off = off};
+            off += p.rows;
             [enc setBytes:&p length:sizeof p atIndex:3];
             NSUInteger groups =
                 (p.rows + kSimdgroupsPerThreadgroup - 1) / kSimdgroupsPerThreadgroup;

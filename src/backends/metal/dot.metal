@@ -1,6 +1,6 @@
 // Exact FP32 dot products: one SIMD-group (32 lanes) per matrix row.
 // Lanes read consecutive elements (coalesced), accumulate in FP32 and reduce
-// with simd_sum. scores[lo + r] = dot(matrix[lo + r], query).
+// with simd_sum. out[out_off + r] = dot(matrix[lo + r], query).
 #include <metal_stdlib>
 using namespace metal;
 
@@ -9,6 +9,7 @@ struct DotParams {
     uint rows;    // number of rows to score
     uint dim;     // floats per row
     uint vec4;    // 1 if dim % 4 == 0 (rows are 16-byte aligned)
+    uint out_off; // output index of the first row
 };
 
 kernel void mem_dot(device const float *matrix [[buffer(0)]],
@@ -43,6 +44,6 @@ kernel void mem_dot(device const float *matrix [[buffer(0)]],
     }
     acc = simd_sum(acc);
     if (lane == 0) {
-        scores[row] = acc;
+        scores[p.out_off + r] = acc;
     }
 }

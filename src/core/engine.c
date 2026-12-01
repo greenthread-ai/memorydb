@@ -114,6 +114,16 @@ mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) 
         free(db);
         return mem_fail(err, MEM_ERR_INTERNAL, "mutex init failed");
     }
+    if (pthread_mutex_init(&db->rmu, NULL) != 0 || pthread_cond_init(&db->rcv, NULL) != 0) {
+        pthread_mutex_destroy(&db->mu);
+        free(db);
+        return mem_fail(err, MEM_ERR_INTERNAL, "mutex init failed");
+    }
+    db->path = strdup(opts->path);
+    if (db->path == NULL) {
+        mem_close(db);
+        return mem_fail(err, MEM_ERR_RESOURCE, "out of memory");
+    }
     db->alloc.budget = opts->max_native_bytes ? opts->max_native_bytes
                                               : MEM_DEFAULT_MAX_NATIVE_BYTES;
     db->debug_flags = opts->debug_flags;
@@ -122,10 +132,6 @@ mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) 
     mem_status st = select_backend(db, opts, err);
     if (st == MEM_OK) {
         st = mem_schema_open(db, opts, err);
-    }
-    if (st == MEM_OK && sqlite3_prepare_v3(db->sql, k_hydrate_sql, -1, SQLITE_PREPARE_PERSISTENT,
-                                           &db->st_hydrate, NULL) != SQLITE_OK) {
-        st = mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(db->sql));
     }
     if (st == MEM_OK) {
         st = mem_snapshot_rebuild(db, err);
@@ -143,12 +149,21 @@ void mem_close(mem_db *db) {
         return;
     }
     mem_snapshot_drop(db);
+    for (uint32_t i = 0; i < db->nscratch; i++) {
+        mem_tfree(&db->alloc, db->scratch[i].buf, db->scratch[i].alloc);
+    }
     for (uint32_t i = 0; i < db->nslots; i++) {
         db->slots[i].ops->destroy(db->slots[i].state);
     }
-    sqlite3_finalize(db->st_hydrate);
+    for (uint32_t i = 0; i < db->nreaders; i++) {
+        sqlite3_finalize(db->readers[i].hydrate);
+        sqlite3_close_v2(db->readers[i].sql);
+    }
     sqlite3_close_v2(db->sql);
+    pthread_cond_destroy(&db->rcv);
+    pthread_mutex_destroy(&db->rmu);
     pthread_mutex_destroy(&db->mu);
+    free(db->path);
     free(db);
 }
 
@@ -583,22 +598,74 @@ typedef struct hit_row {
     size_t span_len;
 } hit_row;
 
-static mem_status hydrate(mem_db *db, const char *backend, const mem_topk_item *items,
-                          uint32_t n, mem_results **out, mem_error *err) {
-    /* Pass A: compute size. Pass B: copy. Statement re-stepped per hit. */
+/* ------------------------------------------------- reader pool (hydration) */
+
+static mem_status reader_acquire(mem_db *db, mem_reader **out, mem_error *err) {
+    pthread_mutex_lock(&db->rmu);
+    while (db->nidle == 0 && db->nreaders == MEM_READERS_MAX) {
+        pthread_cond_wait(&db->rcv, &db->rmu);
+    }
+    if (db->nidle > 0) {
+        *out = db->readers_idle[--db->nidle];
+        pthread_mutex_unlock(&db->rmu);
+        return MEM_OK;
+    }
+    mem_reader *r = &db->readers[db->nreaders];
+    int rc = sqlite3_open_v2(db->path, &r->sql,
+                             SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE,
+                             NULL);
+    if (rc == SQLITE_OK) {
+        sqlite3_busy_timeout(r->sql, 5000);
+        rc = sqlite3_prepare_v3(r->sql, k_hydrate_sql, -1, SQLITE_PREPARE_PERSISTENT, &r->hydrate,
+                                NULL);
+    }
+    if (rc != SQLITE_OK) {
+        mem_status st = mem_fail(err, MEM_ERR_IO, "read connection: %s",
+                                 r->sql ? sqlite3_errmsg(r->sql) : sqlite3_errstr(rc));
+        sqlite3_finalize(r->hydrate);
+        sqlite3_close_v2(r->sql);
+        *r = (mem_reader){0};
+        pthread_mutex_unlock(&db->rmu);
+        return st;
+    }
+    db->nreaders++;
+    pthread_mutex_unlock(&db->rmu);
+    *out = r;
+    return MEM_OK;
+}
+
+static void reader_release(mem_db *db, mem_reader *r) {
+    pthread_mutex_lock(&db->rmu);
+    db->readers_idle[db->nidle++] = r;
+    pthread_cond_signal(&db->rcv);
+    pthread_mutex_unlock(&db->rmu);
+}
+
+/* Copies hit provenance from SQLite into one caller-owned allocation. Runs
+ * in a read transaction (one consistent WAL snapshot). Hits whose chunk was
+ * deleted after the search pinned its snapshot are skipped: they were
+ * deleted concurrently, and deleted data is never returned. */
+static mem_status hydrate(mem_db *db, mem_reader *rd, const char *backend,
+                          const mem_topk_item *items, uint32_t n, mem_results **out,
+                          mem_error *err) {
+    sqlite3_stmt *st = rd->hydrate;
+    if (sqlite3_exec(rd->sql, "BEGIN", NULL, NULL, NULL) != SQLITE_OK) {
+        return mem_fail(err, MEM_ERR_IO, "hydrate: %s", sqlite3_errmsg(rd->sql));
+    }
     size_t total = sizeof(mem_results) + (size_t)n * sizeof(mem_hit);
     size_t backend_len = strlen(backend) + 1, prof_len = strlen(db->profile.id) + 1;
     total += backend_len + prof_len;
-    for (int pass = 0; pass < 2; pass++) {
+    mem_status result = MEM_OK;
+    for (int pass = 0; pass < 2 && result == MEM_OK; pass++) {
         mem_results *r = NULL;
         char *cursor = NULL;
         if (pass == 1) {
             r = calloc(1, total);
             if (r == NULL) {
-                return mem_fail(err, MEM_ERR_RESOURCE, "out of memory for results");
+                result = mem_fail(err, MEM_ERR_RESOURCE, "out of memory for results");
+                break;
             }
             r->hits = (mem_hit *)(r + 1);
-            r->count = n;
             cursor = (char *)(r->hits + n);
             memcpy(cursor, backend, backend_len);
             r->backend = cursor;
@@ -607,15 +674,18 @@ static mem_status hydrate(mem_db *db, const char *backend, const mem_topk_item *
             r->profile_id = cursor;
             cursor += prof_len;
         }
+        uint32_t found = 0;
         for (uint32_t i = 0; i < n; i++) {
-            sqlite3_stmt *st = db->st_hydrate;
             sqlite3_reset(st);
             sqlite3_bind_int64(st, 1, items[i].chunk_id);
-            if (sqlite3_step(st) != SQLITE_ROW) {
-                sqlite3_reset(st);
+            int rc = sqlite3_step(st);
+            if (rc == SQLITE_DONE) {
+                continue; /* deleted after the snapshot was pinned */
+            }
+            if (rc != SQLITE_ROW) {
                 free(r);
-                return mem_fail(err, MEM_ERR_INTERNAL, "hit chunk %lld missing from storage",
-                                (long long)items[i].chunk_id);
+                result = mem_fail(err, MEM_ERR_IO, "hydrate: %s", sqlite3_errmsg(rd->sql));
+                break;
             }
             const int str_cols[4] = {1, 2, 3, 4};
             if (pass == 0) {
@@ -624,7 +694,7 @@ static mem_status hydrate(mem_db *db, const char *backend, const mem_topk_item *
                 }
                 total += (size_t)sqlite3_column_bytes(st, 9) + 1;
             } else {
-                mem_hit *h = &r->hits[i];
+                mem_hit *h = &r->hits[found];
                 const char **dst[4] = {&h->event_id, &h->namespace_, &h->conversation_id,
                                        &h->role};
                 for (int k = 0; k < 4; k++) {
@@ -650,17 +720,73 @@ static mem_status hydrate(mem_db *db, const char *backend, const mem_topk_item *
                 h->byte_start = (uint32_t)sqlite3_column_int64(st, 7);
                 h->byte_end = (uint32_t)sqlite3_column_int64(st, 8);
             }
-            sqlite3_reset(st);
+            found++;
         }
-        if (pass == 1) {
+        if (pass == 1 && result == MEM_OK) {
+            r->count = found;
             *out = r;
         }
+    }
+    sqlite3_reset(st);
+    sqlite3_exec(rd->sql, "COMMIT", NULL, NULL, NULL);
+    return result;
+}
+
+/* ------------------------------------------------------- scratch pool */
+
+/* Takes a page-aligned score buffer of at least `rows` floats (caller holds
+ * mu). Reuses the smallest idle buffer that fits. */
+static mem_status scratch_get(mem_db *db, uint64_t rows, mem_scratch *out, mem_error *err) {
+    size_t need = (size_t)rows * sizeof(float);
+    int best = -1;
+    for (uint32_t i = 0; i < db->nscratch; i++) {
+        if (db->scratch[i].alloc >= need &&
+            (best < 0 || db->scratch[i].alloc < db->scratch[best].alloc)) {
+            best = (int)i;
+        }
+    }
+    if (best >= 0) {
+        *out = db->scratch[best];
+        db->scratch[best] = db->scratch[--db->nscratch];
+        return MEM_OK;
+    }
+    out->buf = mem_talloc_pages(&db->alloc, need, &out->alloc);
+    if (out->buf == NULL) {
+        return mem_fail(err, MEM_ERR_RESOURCE,
+                        "search scratch (%zu bytes) exceeds native memory budget", need);
     }
     return MEM_OK;
 }
 
-static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_results **out,
-                                mem_error *err) {
+static void scratch_put(mem_db *db, mem_scratch sc) {
+    if (db->nscratch < MEM_SCRATCH_POOL) {
+        db->scratch[db->nscratch++] = sc;
+        return;
+    }
+    /* Pool full: evict the smallest buffer to keep the larger one. */
+    uint32_t small = 0;
+    for (uint32_t i = 1; i < db->nscratch; i++) {
+        if (db->scratch[i].alloc < db->scratch[small].alloc) small = i;
+    }
+    if (db->scratch[small].alloc < sc.alloc) {
+        mem_tfree(&db->alloc, db->scratch[small].buf, db->scratch[small].alloc);
+        db->scratch[small] = sc;
+    } else {
+        mem_tfree(&db->alloc, sc.buf, sc.alloc);
+    }
+}
+
+/* ---------------------------------------------------------------- search */
+
+/* Search protocol: (1) under mu: rebuild if dirty, pin the current
+ * snapshot, copy the eligible row ranges and take a scratch buffer;
+ * (2) without locks: score and select top-k; (3) with a pooled read
+ * connection: hydrate; (4) under mu: return scratch, unpin, count.
+ * Rows a search scores are immutable while pinned: appends only write
+ * beyond the copied ranges, compaction installs a new generation, and
+ * tombstones are atomic bits. */
+static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_results **out,
+                              mem_error *err) {
     uint64_t t0 = mem_now_ns();
     if (!db->profile.present) {
         return mem_fail(err, MEM_ERR_INVALID, "no embedding profile configured");
@@ -674,57 +800,93 @@ static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_r
         return mem_fail(err, MEM_ERR_INVALID, "query vector has NaN/Inf or zero norm");
     }
     mem_timings tm = {0};
+    mem_row_range ranges[1 + MEM_DELTA_MAX_RUNS];
+    uint64_t scan = 0, live = 0;
+    uint32_t nranges = 0;
+    mem_scratch sc = {0};
+    mem_snapshot *s = NULL;
+
+    pthread_mutex_lock(&db->mu);
     if (db->dirty) {
         uint64_t r0 = mem_now_ns();
         mem_status st = mem_snapshot_rebuild(db, err);
         if (st != MEM_OK) {
+            pthread_mutex_unlock(&db->mu);
             return st == MEM_ERR_RESOURCE ? st : MEM_ERR_UNAVAILABLE;
         }
         tm.rebuild_ns = mem_now_ns() - r0;
     }
-    const mem_snapshot *s = db->snap;
-    mem_row_range ranges[1 + MEM_DELTA_MAX_RUNS];
-    uint64_t scan = 0, live = 0;
-    uint32_t nranges = mem_snapshot_ranges(s, req->namespace_, req->conversation_id, ranges, &scan);
+    s = db->snap;
+    nranges = mem_snapshot_ranges(s, req->namespace_, req->conversation_id, ranges, &scan);
+    if (scan > 0) {
+        mem_status st = scratch_get(db, scan, &sc, err);
+        if (st != MEM_OK) {
+            pthread_mutex_unlock(&db->mu);
+            return st;
+        }
+    }
+    s->refs++;
+    pthread_mutex_unlock(&db->mu);
+
+    uint32_t slot = (db->nslots > 1 && scan < db->auto_gpu_min_rows) ? 1 : 0;
+    const struct mem_backend_slot *b = &db->slots[slot];
     mem_topk_item items[MEM_MAX_TOP_K];
     uint32_t n = 0;
-    uint32_t slot = 0;
-    if (db->nslots > 1 && scan < db->auto_gpu_min_rows) {
-        slot = 1;
-    }
-    const struct mem_backend_slot *b = &db->slots[slot];
+    mem_status st = MEM_OK;
+    bool dispatched = false, gpu = false;
     if (scan > 0) {
         uint64_t s0 = mem_now_ns();
         mem_backend_timing bt = {0};
         char msg[200] = {0};
-        mem_status st = b->ops->score(b->state, s->backend_snap[slot], q, ranges, nranges, &bt,
-                                      msg, sizeof msg);
-        db->dispatches++;
+        st = b->ops->score(b->state, s->backend_snap[slot], q, ranges, nranges, sc.buf, sc.alloc,
+                           &bt, msg, sizeof msg);
+        dispatched = true;
         if (st != MEM_OK) {
-            return mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, msg);
+            mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, msg);
+        } else {
+            gpu = bt.gpu_completed != 0;
+            tm.gpu_ns = bt.gpu_ns;
+            uint64_t s1 = mem_now_ns();
+            n = mem_topk(s, sc.buf, ranges, nranges, req->top_k, items, &live);
+            uint64_t s2 = mem_now_ns();
+            tm.score_ns = s1 - s0;
+            tm.dispatch_ns = bt.dispatch_ns;
+            tm.sync_ns = bt.sync_ns;
+            tm.topk_ns = s2 - s1;
         }
-        if (bt.gpu_completed) {
+    }
+    if (st == MEM_OK) {
+        uint64_t h0 = mem_now_ns();
+        mem_reader *rd = NULL;
+        st = reader_acquire(db, &rd, err);
+        if (st == MEM_OK) {
+            st = hydrate(db, rd, b->caps.name, items, n, out, err);
+            reader_release(db, rd);
+        }
+        tm.hydrate_ns = mem_now_ns() - h0;
+    }
+
+    pthread_mutex_lock(&db->mu);
+    if (sc.buf != NULL) {
+        scratch_put(db, sc);
+    }
+    mem_snapshot_unpin(db, s);
+    if (dispatched) {
+        db->dispatches++;
+        if (gpu) {
             db->gpu_dispatches++;
         } else if (!b->caps.gpu) {
             db->cpu_dispatches++;
         }
-        tm.gpu_ns = bt.gpu_ns;
-        uint64_t s1 = mem_now_ns();
-        n = mem_topk(s, s->scores, ranges, nranges, req->top_k, items, &live);
-        uint64_t s2 = mem_now_ns();
-        tm.score_ns = s1 - s0;
-        tm.dispatch_ns = bt.dispatch_ns;
-        tm.sync_ns = bt.sync_ns;
-        tm.topk_ns = s2 - s1;
     }
-    uint64_t h0 = mem_now_ns();
-    mem_status st = hydrate(db, b->caps.name, items, n, out, err);
+    if (st == MEM_OK) {
+        db->searches++;
+    }
+    pthread_mutex_unlock(&db->mu);
     if (st != MEM_OK) {
         return st;
     }
-    db->searches++;
     (*out)->eligible = live;
-    tm.hydrate_ns = mem_now_ns() - h0;
     tm.total_ns = mem_now_ns() - t0;
     (*out)->timings = tm;
     return MEM_OK;
@@ -751,10 +913,7 @@ mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **o
     if (req->query == NULL || req->dim == 0 || req->dim > MEM_MAX_DIM) {
         return mem_fail(err, MEM_ERR_INVALID, "query vector and dim are required");
     }
-    pthread_mutex_lock(&db->mu);
-    mem_status st = search_locked(db, req, out, err);
-    pthread_mutex_unlock(&db->mu);
-    return st;
+    return search_impl(db, req, out, err);
 }
 
 void mem_free_results(mem_results *results) { free(results); }

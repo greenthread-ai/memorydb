@@ -5,7 +5,6 @@
 
 typedef struct cpu_ref_snapshot {
     const float *matrix;
-    float *scores;
     uint64_t rows;
     uint32_t dim;
 } cpu_ref_snapshot;
@@ -34,7 +33,7 @@ static mem_status cpu_ref_load(void *state, const mem_snapshot_view *view, void 
         return MEM_ERR_RESOURCE;
     }
     *s = (cpu_ref_snapshot){
-        .matrix = view->matrix, .scores = view->scores, .rows = view->rows, .dim = view->dim};
+        .matrix = view->matrix, .rows = view->rows, .dim = view->dim};
     *snap = s;
     return MEM_OK;
 }
@@ -46,16 +45,18 @@ static mem_status cpu_ref_load(void *state, const mem_snapshot_view *view, void 
 #endif
 
 static mem_status cpu_ref_score(void *state, void *snap, const float *query,
-                                const mem_row_range *ranges, uint32_t nranges,
-                                mem_backend_timing *timing, char *msg, size_t msg_len) {
+                                const mem_row_range *ranges, uint32_t nranges, float *out,
+                                size_t out_alloc, mem_backend_timing *timing, char *msg,
+                                size_t msg_len) {
     (void)state;
     (void)msg;
     (void)msg_len;
     const cpu_ref_snapshot *s = snap;
     const size_t dim = s->dim;
+    size_t k = 0;
     for (uint32_t r = 0; r < nranges; r++) {
         const uint64_t lo = ranges[r].lo, hi = ranges[r].hi;
-        if (lo > hi || hi > s->rows) {
+        if (lo > hi || hi > s->rows || (hi - lo) > out_alloc / sizeof(float) - k) {
             return MEM_ERR_INTERNAL;
         }
         for (uint64_t i = lo; i < hi; i++) {
@@ -65,7 +66,7 @@ static mem_status cpu_ref_score(void *state, void *snap, const float *query,
             for (size_t j = 0; j < dim; j++) {
                 acc += row[j] * query[j];
             }
-            s->scores[i] = acc;
+            out[k++] = acc;
         }
     }
     *timing = (mem_backend_timing){0};

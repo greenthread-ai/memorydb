@@ -88,8 +88,6 @@ typedef struct mem_snapshot {
     uint32_t dim;
     float *matrix; /* cap_rows x dim */
     size_t matrix_alloc;
-    float *scores; /* cap_rows */
-    size_t scores_alloc;
     int64_t *chunk_ids; /* cap_rows */
     size_t chunk_ids_alloc;
     uint64_t *tomb; /* cap_rows bits */
@@ -108,10 +106,19 @@ typedef struct mem_snapshot {
     size_t runs_alloc;
     void *backend_snap[2]; /* per backend slot */
     size_t total_bytes;    /* tracked bytes owned by this snapshot */
+    /* Generation lifetime (guarded by mem_db.mu): searches pin the current
+     * snapshot; a replaced snapshot is retired and freed when unpinned. */
+    uint32_t refs;
+    bool retired;
 } mem_snapshot;
 
+/* Tombstone words and tomb_count are written under mem_db.mu and read by
+ * unlocked searches, hence relaxed atomics. */
 static inline bool mem_tomb_get(const mem_snapshot *s, uint64_t row) {
-    return (s->tomb[row >> 6] >> (row & 63)) & 1u;
+    return (__atomic_load_n(&s->tomb[row >> 6], __ATOMIC_RELAXED) >> (row & 63)) & 1u;
+}
+static inline uint64_t mem_tomb_count(const mem_snapshot *s) {
+    return __atomic_load_n(&s->tomb_count, __ATOMIC_RELAXED);
 }
 
 /* Delta capacity reserved beyond `live` rows when (re)building. */
@@ -132,10 +139,27 @@ typedef struct mem_profile_owned {
     uint32_t dim;
 } mem_profile_owned;
 
-struct mem_db {
-    pthread_mutex_t mu; /* the only lock; guards everything below */
+/* Pooled page-aligned score output buffer (one per in-flight search). */
+typedef struct mem_scratch {
+    float *buf;
+    size_t alloc;
+} mem_scratch;
+
+#define MEM_SCRATCH_POOL 16u
+#define MEM_READERS_MAX 8u
+
+/* Read-only SQLite connection used for hit hydration by searches. */
+typedef struct mem_reader {
     sqlite3 *sql;
-    sqlite3_stmt *st_hydrate;
+    sqlite3_stmt *hydrate;
+} mem_reader;
+
+/* Lock order: `mu` and `rmu` are never held at the same time. Backend
+ * score() calls and hydration run with no engine lock held. */
+struct mem_db {
+    pthread_mutex_t mu; /* writer/engine lock: everything below except the reader pool */
+    sqlite3 *sql;       /* writer connection (appends, deletes, rebuilds, stats, backup) */
+    char *path;
     mem_profile_owned profile;
     mem_allocator alloc;
 
@@ -163,11 +187,22 @@ struct mem_db {
     uint64_t cpu_dispatches;
     uint64_t compactions;
     uint64_t delta_publishes;
+
+    mem_scratch scratch[MEM_SCRATCH_POOL]; /* idle score buffers (guarded by mu) */
+    uint32_t nscratch;
+
+    pthread_mutex_t rmu; /* guards the reader pool */
+    pthread_cond_t rcv;
+    mem_reader *readers_idle[MEM_READERS_MAX];
+    mem_reader readers[MEM_READERS_MAX];
+    uint32_t nreaders, nidle;
 };
 
 mem_status mem_schema_open(mem_db *db, const mem_open_options *opts, mem_error *err);
 mem_status mem_snapshot_rebuild(mem_db *db, mem_error *err);
 void mem_snapshot_drop(mem_db *db);
+/* Releases a pinned snapshot (caller holds mu); frees it if retired. */
+void mem_snapshot_unpin(mem_db *db, mem_snapshot *s);
 /* Publishes committed new events as delta rows (compacting or rebuilding
  * first if capacity is exhausted). On failure the snapshot is dropped
  * (index dirty) and the caller reports a publication failure. */
@@ -181,9 +216,9 @@ mem_status mem_snapshot_tombstone(mem_db *db, const char *ns, const char *conv,
 uint32_t mem_snapshot_ranges(const mem_snapshot *s, const char *ns, const char *conv,
                              mem_row_range *out, uint64_t *rows);
 
-/* Top-k selection over scores in the given ranges, skipping tombstoned
- * rows: best by score desc, chunk id asc. *live receives the number of
- * non-tombstoned rows considered. */
+/* Top-k selection over the scored rows of the given ranges (scores[k] is
+ * the k-th row counting across ranges), skipping tombstoned rows: best by
+ * score desc, chunk id asc. *live receives the non-tombstoned row count. */
 typedef struct mem_topk_item {
     float score;
     int64_t chunk_id;

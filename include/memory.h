@@ -9,10 +9,23 @@
  *   - mem_db handles are process-local and must not be shared across fork().
  *
  * Threading
- *   - A mem_db handle may be used from multiple threads. Every public call
- *     on a handle is serialized by one internal mutex (the only lock; lock
- *     order is therefore trivial). Calls are synchronous: native and GPU
- *     work completes before the call returns.
+ *   - A mem_db handle may be used from multiple threads. Calls are
+ *     synchronous: native and GPU work completes before the call returns.
+ *   - Searches run concurrently with each other and with writes. A search
+ *     briefly takes the engine lock to pin the current snapshot generation
+ *     and copy its eligible row ranges, then scores, selects top-k and
+ *     hydrates without the engine lock, using a per-search score buffer and
+ *     a pooled read-only SQLite connection.
+ *   - Appends, deletes, compaction, rebuilds, stats and backup are
+ *     serialized by the engine lock. Rows a search scores are never modified
+ *     while it runs: appends write beyond the pinned ranges, compaction
+ *     installs a new generation (the old one is freed when unpinned), and
+ *     deletes set atomic tombstone bits.
+ *   - Lock order: the engine lock and the reader-pool lock are never held
+ *     together; no engine lock is held during backend scoring or hydration.
+ *   - Visibility: a search that starts after an append or delete returns
+ *     reflects it. A search concurrent with a delete may omit the deleted
+ *     event (it is never returned after the delete is acknowledged).
  *
  * Publication
  *   - Appends and deletes publish incrementally: new vectors go to an

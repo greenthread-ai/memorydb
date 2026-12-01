@@ -25,16 +25,15 @@ typedef struct mem_backend_timing {
     uint32_t gpu_completed; /* 1 if a GPU command buffer completed */
 } mem_backend_timing;
 
-/* Snapshot view handed to a backend. Both buffers are page aligned and
- * their allocation sizes are multiples of the page size so that GPU backends
- * may wrap them without copying. `rows` is the row capacity: rows beyond the
- * populated count are appended in place by the core (never while a score()
- * call on this snapshot is in flight), so backends must not cache contents. */
+/* Snapshot view handed to a backend. The matrix is page aligned and its
+ * allocation size is a multiple of the page size so that GPU backends may
+ * wrap it without copying. `rows` is the row capacity: rows beyond those a
+ * search scores may be appended in place by the core concurrently with
+ * score() calls (never rows inside a range being scored), so backends must
+ * not cache matrix contents. */
 typedef struct mem_snapshot_view {
     const float *matrix;    /* rows x dim, row-major, normalized */
     size_t matrix_alloc_bytes;
-    float *scores;          /* rows floats, written by score() */
-    size_t scores_alloc_bytes;
     uint64_t rows;
     uint32_t dim;
 } mem_snapshot_view;
@@ -52,11 +51,15 @@ typedef struct mem_backend_ops {
     void (*capabilities)(void *state, mem_backend_caps *out);
     mem_status (*load_snapshot)(void *state, const mem_snapshot_view *view, void **snap,
                                 char *msg, size_t msg_len);
-    /* For every range r: scores[i] = dot(matrix[i], query) for i in [r.lo, r.hi).
-     * Ranges are non-empty, within the snapshot and non-overlapping. GPU
-     * backends score all ranges in one submission and wait once. */
+    /* Scores every row of every range in order into `out`: the k-th scored
+     * row (counting across ranges) gets out[k] = dot(matrix[row], query).
+     * `out` is page aligned with `out_alloc` bytes (a page multiple) so GPU
+     * backends can wrap it. Thread-safe: concurrent calls on the same
+     * snapshot with different `out` buffers are allowed. GPU backends score
+     * all ranges in one submission and wait once. */
     mem_status (*score)(void *state, void *snap, const float *query, const mem_row_range *ranges,
-                        uint32_t nranges, mem_backend_timing *timing, char *msg, size_t msg_len);
+                        uint32_t nranges, float *out, size_t out_alloc,
+                        mem_backend_timing *timing, char *msg, size_t msg_len);
     void (*release_snapshot)(void *state, void *snap);
 } mem_backend_ops;
 

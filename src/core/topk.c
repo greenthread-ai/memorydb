@@ -38,13 +38,15 @@ uint32_t mem_topk(const mem_snapshot *s, const float *scores, const mem_row_rang
                   uint32_t nranges, uint32_t k, mem_topk_item *out, uint64_t *live) {
     uint32_t n = 0;
     uint64_t considered = 0;
+    size_t off = 0;
+    const bool tombs = mem_tomb_count(s) > 0;
     for (uint32_t r = 0; r < nranges && k > 0; r++) {
-        for (uint64_t i = ranges[r].lo; i < ranges[r].hi; i++) {
-            if (s->tomb_count > 0 && mem_tomb_get(s, i)) {
+        for (uint64_t i = ranges[r].lo; i < ranges[r].hi; i++, off++) {
+            if (tombs && mem_tomb_get(s, i)) {
                 continue;
             }
             considered++;
-            mem_topk_item it = {.score = scores[i], .chunk_id = s->chunk_ids[i]};
+            mem_topk_item it = {.score = scores[off], .chunk_id = s->chunk_ids[i]};
             if (it.score != it.score) { /* NaN cannot win */
                 continue;
             }
