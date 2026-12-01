@@ -98,7 +98,7 @@ Then re-benchmark on the M2, including an opt-in large synthetic tier to give Me
   - `mem_open_options.batch_max` (default 16; 1 disables) allows an A/B comparison within one build.
 - [x] Results are identical to unbatched scoring: per-query top-k equals the scalar reference (tie-aware, score error ≤ 1e-4) under concurrent load on cpu, metal and auto. `make test`, `sanitize`, `tsan` and `test-metal` pass.
 - [x] Stats report the number of backend submissions and the number of queries that shared one. GPU and CPU dispatch counters keep counting queries, so existing gate checks stay valid.
-- [ ] Measured with the same harnesses and datasets as Phase 4 (`make bench` concurrency section, `bench-agents`, `bench-large`), with batching on vs off in the same build.
+- [x] Measured with the same harnesses and datasets as Phase 4 (`make bench` concurrency section, `bench-agents`, `bench-large`), with batching on vs off in the same build.
   - The Phase 2 criterion (≥ 2.5× 4-client CPU throughput at 64K×384) is re-evaluated against these numbers.
   - `docs/decision.md` is regenerated with the unchanged gates.
 
@@ -117,7 +117,7 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 - [ ] Phase 2 — Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
 - [x] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
 - [x] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
-- [ ] Phase 5 — Batched scoring: coalesce concurrent queries into one CPU-blocked / Metal submission, parity, A/B measurement, re-evaluate Phase 2 criterion, regenerate decision
+- [x] Phase 5 — Batched scoring: coalesce concurrent queries into one CPU-blocked / Metal submission, parity, A/B measurement, re-evaluate Phase 2 criterion, regenerate decision
 
 ### Notes
 
@@ -191,24 +191,35 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 - **Only open item: the Phase 2 throughput criterion** (≥ 2.5× 4-client CPU throughput at 64K×384; measured 1.83–2.09×). The cause is the memory-bandwidth ceiling, not the engine: cache-resident 4K reaches 2.5–3.1×, and 4 threads stream ~97 GB/s of the M2's ~100 GB/s.
   - This needs the user's decision: accept it as a hardware finding (criterion stays unmet, documented), re-scope it to a cache-resident corpus, or allow an FP16 experiment (out of current scope).
   - The goal can't be marked complete until then.
-- **Phase 5 in progress:**
-  - **019d13a, batching engine:**
-    - `score_batch` in all backends; a batcher per backend slot (lanes: CPU 2, Metal 1).
-    - Union of compatible ranges, per-member top-k via offsets.
-    - `batch_max` option and `MEMORY_BATCH_MAX`; stats `submissions` / `batched_queries`; `timings.batch_size`; ABI v3.
-  - **18315f2, kernels and tooling:**
-    - Register-tiled CPU kernels (4r×1q solo, 4r×4q and 4r×2q batched) with one canonical accumulation order, so batched scores are **bitwise identical** to unbatched (asserted in `test_concurrency` for cpu, cpu-ref and metal).
-    - A batching on/off A/B in the bench/matrix concurrency section; `bench/batchprobe`.
-  - All suites pass, including ASan/UBSan, TSan, test-metal and sdk-test.
-- **Measurements so far are unreliable:** a VM (`com.apple.Virtualization.VirtualMachine`, ~120% CPU) is running, and identical configurations differ by ±25%. With that caveat, at 64K×384 with the new kernels (`bench/batchprobe`):
-  - Single client: ~445–490 qps (was ~346 with the old kernel).
-  - 4 clients, batching off: 760–875 qps.
-  - 4 clients, batching on: ~1026 qps (≈2.3×).
-  - 8 clients, batching on: ~1257 qps.
-  - Metal at 4K×384: 4 clients go from 1.07× to 1.87× scaling and p95 halves (`build/p5-ab`, before the tiled kernels).
-  - Lane count is still undecided (CPU 1 lane is clearly worse; 2 vs 4 is within noise).
-- **Next step:** a quiet machine. Ask the user to stop the VM (and Docker if possible). Then:
-  1. Settle the CPU lane count with `bench/batchprobe` at 3 repeats of 1, 2 and 4 lanes (`make clean; make build/release/libmemory.a OPT_release="-O2 -g -DNDEBUG -DMEM_CPU_LANES=Nu"`).
-  2. Run the formal A/B: `make bench` (the concurrency section includes batching off as the control), `make bench-agents`, `make bench-large`.
-  3. Re-evaluate the Phase 2 criterion on those numbers (unchanged: ≥ 2.5× at 64K×384, 4 clients).
-  4. Run `make report`.
+- **Phase 5 done:**
+  - Batching engine: 019d13a. Tiled CPU kernels with bitwise-identical batched scores: 18315f2. Report updates: a6ff59c, e0bf457.
+  - Formal run on a quiet machine (VM and Docker gone), Verify block PASS (`.run/verify-p5.log`, 1 h 17 m). Results: `bench/results/20261201T082448Z-a6ff59c` (matrix with batching A/B), `-large`, `-agents`, `-real`. `docs/decision.md` regenerated via `make report` (commit 9c3a8ad).
+  - CPU lane sweep (`.run/lanes.log`, 3 repeats at 64K×384): 2 lanes (default) and 4 tie; 1 and 3 are worse.
+  - **Batching A/B at 8 clients:**
+
+    | dataset | backend | throughput | p95 |
+    |---|---|---|---|
+    | 64K | CPU | +62% | 21.9 → 10.9 ms |
+    | 64K | Metal | +122% | 19.2 → 7.1 ms |
+    | 256K | CPU | +60% | — |
+    | 256K | Metal | +77% | — |
+    | 4K | Metal | +147% | — |
+
+    At 4 clients the gain is +18% (CPU) and +48% (Metal).
+  - **Sustained 4 clients at 256K:**
+
+    | backend | V0 | Phase 4 | now |
+    |---|---|---|---|
+    | cpu | 105 QPS, p95 48 ms | 140 QPS, p95 35 ms | 197 QPS, p95 26 ms |
+    | metal | 178 QPS, p95 57 ms | 187 QPS, p95 33 ms | 313 QPS, p95 14 ms |
+
+  - **Large tier:** Metal is 1.63× (1M×384), 2.18× (1M×768, the first ≥ 2× seen, not yet reproduced) and 1.62× (2M×384).
+  - **Agents, 16 at 256K:** CPU now 510 vs Metal 371 ops/s. CPU batching improved CPU more than Metal under agent load. At 64K, Metal 1778 vs CPU 1360.
+  - **Gates (unchanged):** ITERATE (provisional). Practical still fails Metal ≥ 2× in the main matrix (reproduced).
+- **The Phase 2 criterion is NOT MET after the optimisation cycle.** CPU at 64K×384, 4 clients vs 1: median 1.89× (794 vs 421 QPS; per run 2.24×, 1.90×, 1.89×). Single-client throughput dropped across runs (500 → 408–421 QPS), which looks like fanless thermal throttling.
+  - Batching does scale: 8 clients reach 2.46×. With 2 lanes, a 4-client load rarely forms batches.
+  - Per the user's instruction ("rather than fitting data to the result"), the criterion is not re-scoped.
+  - V0.1 therefore cannot be marked complete. The gates allowed one optimisation cycle, and that cycle is spent.
+- **Next step:** the user decides how to close V0.1. Options:
+  1. Accept it with the Phase 2 criterion recorded as unmet (finding: brute-force exact search on M2 is memory-bandwidth bound; batching helps at ≥ 8 concurrent clients).
+  2. Plan V0.2 with a different lever: FP16 or int8 vectors, or ANN. Both are out of the current scope.
