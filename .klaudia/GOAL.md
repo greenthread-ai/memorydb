@@ -71,7 +71,7 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
   - after restarting the agents, memory persists;
   - private namespaces never leak;
   - the demo prints a verifiable PASS/FAIL summary.
-- [ ] `bench/agents` (`make bench-agents`) covers:
+- [x] `bench/agents` (`make bench-agents`) covers:
   - 1, 4, 8 and 16 concurrent agent processes;
   - an 80/20 recall/remember mix with cached vectors;
   - 4K, 64K and 256K×384 corpora, on cpu, metal and auto.
@@ -101,7 +101,7 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 
 - [x] Phase 1 — Incremental snapshot: base + delta + tombstones + in-memory compaction, parity vs full rebuild, write-to-searchable < 10 ms
 - [ ] Phase 2 — Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
-- [ ] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
+- [x] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
 - [ ] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
 
 ### Notes
@@ -141,9 +141,21 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - Each agent is a separate process: concurrent writers, then cross-agent readers with isolation checks, then fresh-process verification, then a `memoryd` SIGTERM restart and verification again. It prints PASS/FAIL.
   - Passes with 4, 16 and 32 agents on cpu and 8 on metal. A verify agent against an empty server fails, so the check is real.
   - Uses a deterministic hashed bag-of-words embedding, 512-d with 4 signed features per word. 64-d with 2 features caused agent-name hash collisions at 16 agents.
-- **Next step: `bench/agents`** (`make bench-agents`), probably Python on top of the SDK, reusing `memorydb.testing.start_memoryd`.
-  - Preload a 4K / 64K / 256K × 384 corpus. Fastest is to reuse `bench/data/n*-d384-ns1` SQLite files by copying the DB and starting `memoryd` on the copy with `MEMORY_EMBED_DIM` unset (the profile is stored).
-  - Run 1/4/8/16 agent processes with an 80/20 recall/remember mix using cached vectors from the matrix generator. Python can't import Go's generator, so use random normal vectors; content doesn't matter for latency.
-  - Cross-process write-to-recall: agent A remembers, agent B polls recall until the hit appears, timestamped against a shared monotonic clock (`time.monotonic` is system-wide on macOS), or measured in a single coordinator.
-  - Report p50/p95/p99, throughput and errors per backend (cpu/metal/auto) as JSON plus markdown in `bench/results/<run-id>-agents/`.
-  - Fix `/readyz` cost first (`mem_stats` count(*)), or don't poll it in the benchmark.
+- **`bench/agents` done (b3f529e; first run `bench/results/20261201T041757Z-b3f529e-agents`, 36 cases, 0 errors, not a clean-machine baseline):**
+  - `make bench-agents` builds or verifies the corpora (`bench/matrix -build-only`), then runs `bench/agents/bench.py`: N load agent processes (SDK over HTTP, 80/20) plus a probe writer and reader for cross-process write-to-recall.
+  - Results, median across runs:
+
+    | corpus | 1 agent | 4 agents | 16 agents |
+    |---|---|---|---|
+    | 4K | ~1.3K ops/s, write→recall p50 ~1.4 ms | ~4K ops/s | ~4.5K ops/s (Python clients are the bottleneck) |
+    | 64K | write→recall p50 ~5 ms | ~0.75K ops/s for cpu and metal | about the same (bandwidth) |
+    | 256K | ~110–190 ops/s | — | p95 recall ~100 ms with queueing |
+
+  - Metal helps single-agent latency at 64K+ but not aggregate throughput, the same bandwidth story as Phase 2.
+  - `mem_ready` (6e2f492) gives an O(1) `/readyz`.
+- **Phase 3 complete.** Still open: the Phase 2 throughput criterion, which needs the user's decision.
+- **Next step: Phase 4.**
+  1. Update the README: Python SDK, `make sdk-test`, `make demo-agents`, `make bench-agents`, `make bench-large`.
+  2. Add `make bench-large`: bench/matrix with `-sizes 1048576,2097152 -dims 384,768 -batches 1 -budget-mib 6144`, with available-memory guards on. 2M×384 needs a dataset build, ~3 GiB.
+  3. Extend `bench/report` with a "V0.1 measurements" section reading the latest matrix (append, concurrency), `*-agents` and large-tier results, plus a V0 comparison and the batched-GPU recommendation.
+  4. Then the clean-machine run: ask the user to close Chrome and others. Run `make bench`, `bench-large`, `bench-agents`, `bench-real`, `report`.
