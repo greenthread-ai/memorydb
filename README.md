@@ -9,6 +9,13 @@ SQLite-style embedded memory for LLM agents. It keeps the raw conversation histo
 
 **Status: V0 research engine, not a production database.** It exists to measure whether Metal materially improves the full retrieval workload on a fanless M2 MacBook Air. Read the current answer in [`docs/decision.md`](docs/decision.md) (generated) and the fixed gates in [`docs/gates.md`](docs/gates.md). This project does not reproduce RAW-RAG: retrieval is dense-only, with no reranker.
 
+**V0.1 (closed 2026-12-02)** added three things:
+- **Incremental writes:** an append is searchable in under 1 ms at 256K vectors, down from about 1.8 s.
+- **Concurrent searches with batched scoring:** 4 clients at 256K reach 197 (CPU) and 313 (Metal) queries/s, up from 105 and 178.
+- **A Python SDK** with a multi-agent demo and benchmark.
+
+One target was not met: 2.5× CPU throughput with 4 clients at 64K vectors. It measured 1.89×, because brute-force search is limited by memory bandwidth. Details: [`docs/goal-v01.md`](docs/goal-v01.md) and [`docs/decision.md`](docs/decision.md).
+
 ## Requirements
 
 - macOS on Apple Silicon (tested: M2, 16 GB, macOS 27) with the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is **not** needed: the Metal shader is embedded in the source and compiled at runtime.

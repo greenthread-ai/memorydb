@@ -1,6 +1,6 @@
 # MemoryDB — V0.1 Goal Spec: fast writes, concurrent reads, agent SDK
 
-Status: in progress | Target: Apple Silicon M2 Air, 16 GB | Predecessor: V0 (complete, verdict ITERATE; see `docs/goal-v0.md`, `docs/decision.md`)
+Status: **closed 2026-12-02** (accepted by the user with one criterion unmet; see Closure) | Target: Apple Silicon M2 Air, 16 GB | Predecessor: V0 (complete, verdict ITERATE; see `docs/goal-v0.md`, `docs/decision.md`)
 
 ## Objective
 
@@ -56,7 +56,7 @@ Then re-benchmark on the M2, including an opt-in large synthetic tier to give Me
   - The lock order is documented in `include/memory.h`.
 - [x] Concurrent appends never affect rows a search is reading: readers capture the delta row count at pin time. Compaction swaps generations only after older pins are released.
 - [x] A stress test with readers, writers, deletes and compaction running together has no errors, no stale results (read-your-write) and no cross-namespace hits. `make tsan` and `make sanitize` pass.
-- [ ] **NOT MET (memory-bandwidth bound; see Notes).** Measured: CPU search throughput at 4 concurrent clients is **≥ 2.5×** single-client throughput at 64K×384. The sustained 4-client p95 is reported against V0 (59 ms CPU / 68 ms Metal at 256K×384).
+- [ ] **NOT MET — accepted by the user at closure (2026-12-02).** Final measurement after the optimisation cycle: 1.89× (794 vs 421 QPS, run 20261201T082448Z-a6ff59c). Criterion as written: CPU search throughput at 4 concurrent clients is **≥ 2.5×** single-client throughput at 64K×384. The sustained 4-client p95 is reported against V0 (59 ms CPU / 68 ms Metal at 256K×384).
 
 ### Phase 3 — Python agent SDK, multi-agent demo, agent benchmark
 - [x] `sdk/python/memorydb/` is a stdlib-only HTTP client:
@@ -111,10 +111,18 @@ scripts/embed-server.sh start && curl -sf 127.0.0.1:8092/health && \
 make bench && make bench-large && make bench-agents && make bench-real && make report && test -s docs/decision.md
 ```
 
+## Closure
+
+V0.1 was closed on 2026-12-02 by user decision. All criteria are met except one: the Phase 2 throughput criterion (≥ 2.5× 4-client CPU throughput at 64K×384), measured at 1.89× after the single allowed optimisation cycle (batched scoring, Phase 5).
+
+The criterion was not re-scoped to fit the result. It is recorded as unmet, with the finding: exact brute-force search on the M2 is memory-bandwidth bound; batching raises concurrent throughput (+60–122% at 8 clients) and halves tail latency, but needs ≥ 8 concurrent clients to clear 2.4×.
+
+Further gains need a different lever (FP16/int8 vectors or ANN), which is V0.2 scope.
+
 ## Progress
 
 - [x] Phase 1 — Incremental snapshot: base + delta + tombstones + in-memory compaction, parity vs full rebuild, write-to-searchable < 10 ms
-- [ ] Phase 2 — Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
+- [x] Phase 2 — (closed with one criterion unmet, accepted) Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
 - [x] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
 - [x] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
 - [x] Phase 5 — Batched scoring: coalesce concurrent queries into one CPU-blocked / Metal submission, parity, A/B measurement, re-evaluate Phase 2 criterion, regenerate decision
