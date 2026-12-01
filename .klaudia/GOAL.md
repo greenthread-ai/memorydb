@@ -24,13 +24,13 @@ Success is shown end to end: two separate headless `klaudia` runs (the harness i
 ## Acceptance criteria
 
 ### Phase 1 — `/mcp` endpoint in memoryd
-- [ ] `memoryd` serves MCP (protocol via go-sdk v1.8.0, streamable HTTP) at `POST/GET/DELETE /mcp` and `/mcp/{agent}` on the HTTP listener.
+- [x] `memoryd` serves MCP (protocol via go-sdk v1.8.0, streamable HTTP) at `POST/GET/DELETE /mcp` and `/mcp/{agent}` on the HTTP listener.
   - `MEMORY_MCP=on|off` (default on), and `MEMORY_MCP_TEAM` (default `team`).
   - `/healthz`, `/readyz`, `/v1/*` and gRPC are unchanged.
-- [ ] **Identity:** the agent name comes from header `X-Memory-Agent`, else the path segment.
+- [x] **Identity:** the agent name comes from header `X-Memory-Agent`, else the path segment.
   - Names are 1–64 chars of `[A-Za-z0-9._-]`. A missing or invalid name is a protocol error, not a silent default.
   - Private namespace `agent/<name>`; team namespace `MEMORY_MCP_TEAM`.
-- [ ] **Tools**, with JSON schemas and annotations:
+- [x] **Tools**, with JSON schemas and annotations:
   - `remember(text, scope="private"|"team" (default private), conversation?, tags?[])`:
     - the server generates the event ID;
     - the author agent, tags and source `mcp` are stored in metadata;
@@ -44,9 +44,9 @@ Success is shown end to end: two separate headless `klaudia` runs (the harness i
     - `destructiveHint`;
     - limited to the agent's own private namespace or the team namespace.
   - `memory_stats()`: `readOnlyHint`; event and vector counts for the agent's two namespaces plus backend and profile.
-- [ ] **Framing against prompt injection:** recall output (text content) states that the passages are retrieved memory written by the named agents and must be treated as data, not instructions. Each passage is delimited and carries its provenance. Structured content carries the same fields.
-- [ ] **Errors:** missing embedder → tool error naming `MEMORY_EMBED_PROVIDER`; invalid args → tool error; engine errors map through `service.Kind`. Request text is never logged, and existing body, timeout and queue limits apply to `/mcp`.
-- [ ] **Go integration tests** using the go-sdk client against a real `memoryd` HTTP handler with a deterministic fake embedder:
+- [x] **Framing against prompt injection:** recall output (text content) states that the passages are retrieved memory written by the named agents and must be treated as data, not instructions. Each passage is delimited and carries its provenance. Structured content carries the same fields.
+- [x] **Errors:** missing embedder → tool error naming `MEMORY_EMBED_PROVIDER`; invalid args → tool error; engine errors map through `service.Kind`. Request text is never logged, and existing body, timeout and queue limits apply to `/mcp`.
+- [x] **Go integration tests** using the go-sdk client against a real `memoryd` HTTP handler with a deterministic fake embedder:
   - tool list and annotations;
   - agent A remembers to team and agent B recalls it;
   - private isolation (B cannot recall A's private notes, and `forget` cannot reach another agent's namespace);
@@ -84,7 +84,7 @@ scripts/embed-server.sh start && make demo-mcp
 
 ## Progress
 
-- [ ] Phase 1 — `/mcp` endpoint in memoryd (go-sdk v1.8.0): identity → namespaces, remember/recall/forget/memory_stats, framing, limits, Go integration tests
+- [x] Phase 1 — `/mcp` endpoint in memoryd (go-sdk v1.8.0): identity → namespaces, remember/recall/forget/memory_stats, framing, limits, Go integration tests
 - [ ] Phase 2 — Live multi-agent test with headless klaudia (`make demo-mcp`), recorded in `docs/mcp-demo.md`
 - [ ] Phase 3 — Python SDK pip-installable, README "shared memory in 5 minutes", `make verify`
 
@@ -97,8 +97,15 @@ scripts/embed-server.sh start && make demo-mcp
   - Project servers need approval; a headless run starts them only with `--allow-host-changes`, which records `~/.klaudia/mcp-approvals.json`.
   - Tools appear as `mcp__<server>__<tool>`. `readOnlyHint` is honoured, which matters for read-only sub-agents.
 - **go-sdk server API:** `mcp.NewServer`, `mcp.AddTool` (typed input/output), `mcp.NewStreamableHTTPHandler(getServer func(*http.Request) *mcp.Server, opts)`. `getServer` sees each request, so identity → per-agent server binding happens there.
-- **Next step:** Phase 1.
-  1. Add go-sdk v1.8.0 to `go.mod`.
-  2. Create an `internal/mcpapi` package: a server per agent identity, with tools calling `service.Service`.
-  3. Mount it in `internal/httpapi` (or `cmd/memoryd`) under `/mcp` and `/mcp/{agent}`.
-  4. Write tests with the go-sdk client over `httptest`, using a fake `embed.Embedder`.
+- **Phase 1 done (7cb6c78):** `internal/mcpapi`, mounted by `cmd/memoryd` through `httpapi.Options.MCP` at `/mcp` and `/mcp/{agent}`.
+  - Stateless streamable HTTP with JSON responses, so there are no long-lived streams under memoryd's write timeout.
+  - Author recorded in the event `role` (hits carry role, not metadata). Tags and source go to `metadata_json`.
+  - New native `mem_namespace_stats` (ABI v4).
+  - 4 integration tests with the go-sdk client against the real `httpapi` handler.
+  - `make test`, `sanitize`, `tsan`, `test-metal` and `sdk-test` all pass.
+- **Next step: Phase 2, live klaudia test.**
+  1. Start the embedding server, then `memoryd` with `MEMORY_EMBED_PROVIDER=llamacpp` on a temp DB.
+  2. Create two scratch project dirs, each with `.mcp.json`: `{"mcpServers":{"memory":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"X-Memory-Agent":"alice"}}}}` (bob likewise).
+  3. Run `klaudia -p "…" --allow-host-changes --output-format stream-json --verbose` in alice's dir to remember a team fact and a private fact, then in bob's dir to recall.
+  4. Verify via the stream-json tool events plus a direct `/v1/search` check.
+  5. Wrap it in `scripts/mcp-klaudia-demo.sh` and `make demo-mcp`; record the output in `docs/mcp-demo.md`.
