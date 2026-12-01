@@ -78,7 +78,7 @@ TESTS := test_core test_parity test_delta test_concurrency
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-large bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -157,6 +157,16 @@ BENCH_ARGS ?=
 BENCH_LDFLAGS = $(GO_LDFLAGS) -X 'main.buildFlags=$(CC) $(CSTD) $(OPT_release)'
 bench: build/release/libmemory.a
 	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix $(BENCH_ARGS)
+
+# Opt-in large synthetic tier for Metal's best case: 1M/2M vectors at 384/768 dims,
+# batch 1, native budget up to 6 GiB. Available-memory guards stay on: cases that
+# do not fit (2M x 768 = 6.4 GB) are skipped with a reason, never pushed into swap.
+# Needs a clean machine (~5+ GiB available). Results: bench/results/<run-id>-large/.
+LARGE_BUDGET_MIB ?= 6144
+bench-large: build/release/libmemory.a
+	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -sizes 1048576,2097152 -dims 384,768 -layouts 1 \
+	  -backends cpu,metal,auto -batches 1 -budget-mib $(LARGE_BUDGET_MIB) -service=false -append=false -sustain 0 \
+	  -concurrency-datasets "" -parity-queries 10 -run-suffix -large $(BENCH_ARGS)
 
 # Few-minute sanity run of the same harness (not for decisions).
 bench-quick: build/release/libmemory.a

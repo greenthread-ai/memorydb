@@ -108,6 +108,29 @@ make bench-real PROVIDER=ollama                  # same fixture and metrics thro
   - It is tested token-for-token against llama.cpp `/tokenize` and count-for-count against Ollama on 411 texts (fixture plus randomized multilingual input).
   - Only `nomic-embed-text` is accepted. Other Ollama models are refused rather than counted approximately.
 
+### Python SDK and shared memory across agents
+
+`sdk/python/memorydb` is a small client for the HTTP API with no dependencies beyond the standard library (Python ≥ 3.10). Make it importable with `PYTHONPATH=sdk/python`.
+
+```python
+from memorydb import MemoryClient, chunk
+
+mem = MemoryClient("http://127.0.0.1:7700")
+text = "We adopted a beagle named Biscuit."
+mem.remember("team", "e1", text, conversation_id="c1", chunks=[chunk(text, vec)])  # vec: your embedding
+for hit in mem.recall("team", vector=query_vec, k=5):   # or recall(..., text="...") with a provider
+    print(hit.score, hit.event_id, hit.text)
+mem.forget("team", "e1")
+```
+
+- **Errors:** each HTTP status maps to a typed exception (`InvalidArgument`, `NotFound`, `AlreadyExists`, `ResourceExhausted`, `Unavailable`, …).
+- **Retries:** connection failures, 429 and 503 are retried. A retried `remember` sends an identical request, which the server treats as an idempotent replay.
+- **Offsets:** `chunk()` converts character offsets to the UTF-8 byte offsets the server stores.
+
+`make sdk-test` runs the SDK's tests against a real `memoryd`. `make test` never needs Python.
+
+**Multi-agent demo:** `make demo-agents AGENTS=8`. Each agent is a separate process with a private namespace plus a shared team namespace. Writers run concurrently, other agents' processes recall the team facts, and isolation is checked. Fresh processes then re-verify, and so does a restarted `memoryd`. The demo prints PASS/FAIL. It uses a deterministic hashed bag-of-words embedding, so no model is needed.
+
 ## Configuration (environment)
 
 | variable | default | meaning |
@@ -165,6 +188,10 @@ No credentials are embedded or required.
 | `bench-quick` | 30-second sanity run of the same harness (not for decisions) |
 | `bench-real` | Real-text retrieval quality (Recall@k, MRR) on `fixtures/real`. `PROVIDER=llamacpp` (default, needs the embedding server; `EMBED_MODEL=nomic` or `bge-small`) or `PROVIDER=ollama` |
 | `bench-contention` | Benchmark subset measured idle and then while a local LLM generates. `scripts/contention-llm.sh start` serves LFM3 from `~/Projects/liquidlfm3` on loopback `:8091` |
+| `bench-large` | Opt-in large tier for Metal's best case: 1M and 2M vectors at 384 and 768 dims, batch 1, budget up to 6 GiB (`LARGE_BUDGET_MIB`). Cases that don't fit available memory are skipped with a reason. Results go to `bench/results/<run-id>-large/` |
+| `bench-agents` | Multi-agent benchmark. 1/4/8/16 agent processes (Python SDK) share one `memoryd` with an 80/20 recall/remember mix on 4K/64K/256K×384 corpora (`AGENT_SIZES`, `AGENT_LEVELS`, `AGENT_BACKENDS`). Reports cross-process write-to-recall latency, recall latency and throughput to `bench/results/<run-id>-agents/` |
+| `sdk-test` | Python SDK tests against a real `memoryd`. Needs `python3` ≥ 3.10 |
+| `demo-agents` | Multi-agent shared-memory demo (PASS/FAIL) |
 | `report` | Runs `verify`, `sanitize`, `tsan`, then evaluates `docs/gates.md` → `docs/decision.md` |
 
 For a meaningful benchmark, plug the machine in, close other applications, record ambient conditions with `BENCH_ARGS='-notes "..."'`, and check `make doctor` for swap in use.
@@ -183,6 +210,9 @@ internal/{config,service,httpapi,embed,lockfile}/
 cmd/{memoryd,memoryctl}/
 tests/c/                   C tests (core, parity, Metal)
 bench/{matrix,real,report}/ benchmark harness, real-mode evaluation, gate evaluation
+bench/agents/              multi-agent benchmark (Python SDK, separate agent processes)
+sdk/python/memorydb/       Python SDK (stdlib only) + tests in sdk/python/tests
+examples/agents/           multi-agent shared-memory demo
 bench/results/             committed benchmark results (one directory per run ID)
 fixtures/real/             synthetic, hand-authored conversations + 41 labeled queries
 docs/                      gates.md (fixed), decision.md (generated)
@@ -196,7 +226,8 @@ scripts/                   doctor, smoke test, embedding server
 - **Deletion is logical, not forensic erasure.** Deleted events, chunks and vectors are removed from the database, but the bytes may persist in backups, WAL frames, free pages and SSD blocks.
 - **Namespaces are logical isolation, not authentication.** V0 is a single-trust-domain local service bound to loopback, with no auth and no TLS. Anyone who can reach the port can read every namespace.
 - **One process per database.** `memoryd` and `memoryctl` take an exclusive lock. Multi-process writers are out of scope.
-- **V0 performance limits.** Every write republishes by rebuilding the whole snapshot, which is O(N) (≈0.7 s at 64K×768). The engine serializes calls. The CPU backend is single-threaded. See `docs/decision.md` for measured numbers.
+- **Writes publish incrementally.** New vectors go into an append-only segment of the index, and deletes just mark rows. A one-event append is acknowledged, and so searchable, in under a millisecond at 256K vectors. In-memory compaction runs past a threshold, falling back to a rebuild from SQLite if its temporary copy would exceed the budget.
+- **Searches run concurrently.** Each search pins a fixed version of the index and scores without the engine lock; writes stay serialised. Brute-force search reads every eligible vector, so concurrent throughput on large corpora is bounded by memory bandwidth (≈100 GB/s on the M2, shared by CPU and GPU). Each search's scoring runs on a single thread. See `docs/decision.md` for measured numbers.
 
 Out of scope for V0: CUDA, ANN/HNSW, quantization, custom storage formats, agent-managed facts, MCP, GUI, production auth/TLS, replication and hosting.
 

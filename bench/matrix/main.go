@@ -54,6 +54,7 @@ type options struct {
 	RunID           string
 	BuildFlags      string
 	BuildOnly       bool
+	RunSuffix       string
 	MemoryHeadroom  uint64
 	ServiceDatasets []string
 	ConcDatasets    []string
@@ -120,6 +121,7 @@ func main() {
 	flag.StringVar(&o.Notes, "notes", "", "ambient/thermal/operator notes recorded in the report")
 	flag.StringVar(&o.RunID, "run-id", "", "run ID (default UTC timestamp + git sha)")
 	flag.StringVar(&o.BuildFlags, "build-flags", buildFlags, "native build flags (set by Makefile)")
+	flag.StringVar(&o.RunSuffix, "run-suffix", "", "appended to the run ID (e.g. -large) so reports can tell run kinds apart")
 	flag.BoolVar(&o.BuildOnly, "build-only", false, "only build/verify the datasets (prints their paths) and exit")
 	flag.Parse()
 	o.Sizes, o.Dims, o.Layouts, o.Batches = parseInts(sizes), parseInts(dims), parseInts(layouts), parseInts(batches)
@@ -269,6 +271,7 @@ func run(o *options) error {
 	if o.RunID == "" {
 		o.RunID = start.Format("20060102T150405Z") + "-" + env["git_sha"]
 	}
+	o.RunID += o.RunSuffix
 	b := &bench{o: o, queries: map[int][][]float32{}, sets: map[string]*dataset{},
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		logf: func(f string, a ...any) {

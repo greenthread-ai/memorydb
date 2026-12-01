@@ -191,6 +191,7 @@ func main() {
 	results := flag.String("results", "", "bench/matrix results dir (default: latest in bench/results)")
 	real := flag.String("real", "", "bench/real results dir (default: latest *-real)")
 	contDir := flag.String("contention", "", "contention results dir (default: latest run with a measured contention section)")
+	flag.StringVar(&v0Baseline, "v0-baseline", v0Baseline, "last full V0 matrix run, for the V0.1 comparison")
 	verified := flag.String("verified", "", "comma-separated make targets that passed in this invocation")
 	out := flag.String("out", "docs/decision.md", "decision document")
 	flag.Parse()
@@ -203,6 +204,12 @@ func main() {
 // latest returns the newest results dir of a kind: "real" (bench/real),
 // "matrix" (a bench/matrix run without a contention section) or
 // "contention" (a bench/matrix run whose contention section was measured).
+// latest returns the newest results dir of a kind:
+//   - "real": bench/real runs (*-real)
+//   - "agents": bench/agents runs (*-agents)
+//   - "large": bench-large matrix runs (*-large)
+//   - "matrix": full bench/matrix runs (no suffix, no contention section, has cases)
+//   - "contention": bench/matrix runs whose contention section was measured
 func latest(pattern, kind string) string {
 	dirs, _ := filepath.Glob(pattern)
 	var keep []string
@@ -210,18 +217,23 @@ func latest(pattern, kind string) string {
 		if _, err := os.Stat(filepath.Join(d, "results.json")); err != nil {
 			continue
 		}
-		isReal := strings.HasSuffix(d, "-real")
+		suffix := ""
+		for _, sfx := range []string{"-real", "-agents", "-large"} {
+			if strings.HasSuffix(d, sfx) {
+				suffix = sfx
+			}
+		}
 		switch kind {
-		case "real":
-			if isReal {
+		case "real", "agents", "large":
+			if suffix == "-"+kind {
 				keep = append(keep, d)
 			}
 		case "matrix", "contention":
-			if isReal {
+			if suffix != "" {
 				continue
 			}
 			var m matrix
-			if readJSON(filepath.Join(d, "results.json"), &m) != nil {
+			if readJSON(filepath.Join(d, "results.json"), &m) != nil || len(m.Cases) == 0 {
 				continue
 			}
 			measured := m.Contention != nil && m.Contention.SkippedCause == "" && len(m.Contention.Cases) > 0
@@ -718,6 +730,10 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 		o.ContentionRun = cm.RunID
 	}
 	doc := render(o, &m, &rr, resultsDir, realDir)
+	var cur v01Matrix
+	if haveM && readJSON(filepath.Join(resultsDir, "results.json"), &cur) == nil {
+		doc += renderV01(&cur, resultsDir)
+	}
 	if haveC {
 		doc += renderContention(&cm, contDir)
 	}
@@ -783,7 +799,8 @@ func otherMatrixRuns(resultsDir, sha string) []matrix {
 	dirs, _ := filepath.Glob("bench/results/*")
 	var out []matrix
 	for _, d := range dirs {
-		if d == resultsDir || strings.HasSuffix(d, "-real") {
+		if d == resultsDir || strings.HasSuffix(d, "-real") || strings.HasSuffix(d, "-agents") ||
+			strings.HasSuffix(d, "-large") {
 			continue
 		}
 		var om matrix
