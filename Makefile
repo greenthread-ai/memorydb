@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity test_delta test_concurrency
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention verify verify-ci report sdk-test
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention verify verify-ci report sdk-test demo-agents
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -114,6 +114,13 @@ sdk-test: go-build
 	@command -v $(PYTHON) >/dev/null 2>&1 || { echo "sdk-test: $(PYTHON) not found (Python >= 3.10 required for the optional SDK)" >&2; exit 1; }
 	@$(PYTHON) -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || { echo "sdk-test: Python >= 3.10 required, found $$($(PYTHON) --version 2>&1)" >&2; exit 1; }
 	cd sdk/python && MEMORYD=$(CURDIR)/bin/memoryd $(PYTHON) -W error::ResourceWarning -m unittest discover -s tests -v
+
+# Multi-agent shared-memory demo (Python SDK): N agent processes share one memoryd.
+AGENTS ?= 8
+DEMO_BACKEND ?= auto
+demo-agents: go-build
+	@command -v $(PYTHON) >/dev/null 2>&1 || { echo "demo-agents: $(PYTHON) not found (Python >= 3.10 required)" >&2; exit 1; }
+	MEMORYD=$(CURDIR)/bin/memoryd $(PYTHON) examples/agents/demo.py --agents $(AGENTS) --backend $(DEMO_BACKEND)
 
 # Real-mode quality evaluation: needs the local embedding provider
 # (scripts/embed-server.sh start). Never silently skipped.
