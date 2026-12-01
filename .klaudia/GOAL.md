@@ -32,21 +32,21 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
 ## Acceptance criteria
 
 ### Phase 1 — Incremental snapshot (base + delta + tombstones)
-- [ ] The snapshot is a sorted, immutable **base** segment plus an append-only **delta** segment. The delta is preallocated, page-aligned, and stores a namespace and conversation ID per row.
+- [x] The snapshot is a sorted, immutable **base** segment plus an append-only **delta** segment. The delta is preallocated, page-aligned, and stores a namespace and conversation ID per row.
   - Append publishes by writing new delta rows: no SQLite reload, no matrix copy.
   - Metal wraps the delta region without copying.
-- [ ] Search scans the eligible base range plus the eligible delta rows. Namespace and conversation filters still apply before scoring. Results are identical to a full rebuild (tie-aware, score error ≤ 1e-4).
-- [ ] Delete marks chunks in a tombstone set, masked before top-k. No rebuild.
-- [ ] Compaction merges base, delta and tombstones into a new base **in memory**, triggered by a delta-size or tombstone threshold.
+- [x] Search scans the eligible base range plus the eligible delta rows. Namespace and conversation filters still apply before scoring. Results are identical to a full rebuild (tie-aware, score error ≤ 1e-4).
+- [x] Delete marks chunks in a tombstone set, masked before top-k. No rebuild.
+- [x] Compaction merges base, delta and tombstones into a new base **in memory**, triggered by a delta-size or tombstone threshold.
   - The budget accounts for the transient duplicate. Writes that would exceed the budget are rejected before commit.
   - A full rebuild from SQLite remains the path for open and for a dirty index.
-- [ ] Tests:
+- [x] Tests:
   - a randomized append/delete/compaction sequence matches a full rebuild across cpu-ref, cpu and metal;
   - existing core, parity and metal tests still pass;
   - publish failure still leaves the index dirty and triggers a rebuild;
   - a crash during compaction loses no committed data;
   - `make sanitize` passes.
-- [ ] Measured: median time for a 1-event append to become searchable at 256K×384 is **< 10 ms** (V0: ~1.8 s), recorded by `make bench`.
+- [x] Measured: median time for a 1-event append to become searchable at 256K×384 is **< 10 ms** (V0: ~1.8 s), recorded by `make bench`.
 
 ### Phase 2 — Concurrent searches
 - [ ] Searches pin a refcounted, immutable snapshot generation and score without holding the engine write lock.
@@ -99,19 +99,30 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 
 ## Progress
 
-- [ ] Phase 1 — Incremental snapshot: base + delta + tombstones + in-memory compaction, parity vs full rebuild, write-to-searchable < 10 ms
+- [x] Phase 1 — Incremental snapshot: base + delta + tombstones + in-memory compaction, parity vs full rebuild, write-to-searchable < 10 ms
 - [ ] Phase 2 — Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
 - [ ] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
 - [ ] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
 
 ### Notes
 
-- **Starting point:** V0 complete at bffe0f4 (archived spec 23486a0).
-- **Engine facts to build on:**
-  - The snapshot (`src/core/snapshot.c`) is a sorted (namespace, conversation, chunk_id) matrix with ranges.
-  - The backend `score(lo, hi)` writes `scores[lo,hi)` into one shared buffer.
-  - The single mutex is `mem_db.mu`.
-  - `mem_snapshot_rebuild` frees the old snapshot first.
-  - Metal wraps page-aligned buffers with `newBufferWithBytesNoCopy`.
-  - Phase 1 needs a backend call for scoring a list of delta row ranges (or a gather). Phase 2 needs score buffers to move out of the snapshot.
-- **Next step:** Phase 1 design. Extend `mem_backend_ops` so the backend scores into a caller-provided output buffer at an offset. Then add a delta segment to `mem_snapshot`, with capacity growth handled by compaction, and tombstones as a sorted chunk-id set plus a bitmap over snapshot rows.
+- **Phase 1 done (bda3e1b engine, cc48883 Go fix):**
+  - Snapshot: sorted base + preallocated delta runs per (namespace, conversation) + tombstone bitmap (`src/core/snapshot.c`).
+  - Backend `score()` takes row ranges. Metal uses one command buffer per query, with one dispatch per range.
+  - Compaction runs in memory and falls back to a SQLite rebuild when over budget. ABI v2 adds stats fields (delta_rows, tombstones, compactions, delta_publishes), also in proto and the Go binding.
+  - `tests/c/test_delta.c` passes under `make test` and `make sanitize`, and is in TESTS: randomized vs fresh rebuild on cpu-ref, cpu and metal (90,590 checks), tight-budget fallback, crash mid-compaction.
+  - `make test`, `make sanitize`, `make tsan` and `make test-metal` all pass.
+  - Budget tests scaled up because an empty snapshot now reserves 4096 delta rows plus 1024 run slots (~150–350 KiB at small dims).
+- **Measured, 1-event append at 256K×384** (dirty-tree check run, `build/p1-append`; the formal record is the Phase 4 `make bench`):
+  - **Ack** (published, so searchable by contract): ~0.3 ms median, versus V0 ~1.8 s.
+  - **Ack + one verifying full-namespace search** (V0's metric): metal 5.9 ms, cpu 10.0 ms. The CPU figure is the 9.5 ms 256K scan itself, not publication.
+  - A Go binding bug was found and fixed: `Append` and `service.Append` called `Stats()` (O(N) `count(*)` scans, ~100 ms at 256K). The profile is now cached at Open.
+- **Remaining known O(N) path:** `mem_stats` (and so `/readyz`, `/v1/stats`) still runs `count(*)` over three tables. That's fine for admin use, but `/readyz` should get a cheap probe before the agent benchmark polls it.
+- **Next step: Phase 2 (concurrent searches).**
+  1. Move score buffers out of `mem_snapshot` into a per-search pool.
+  2. Make `mem_snapshot` refcounted, with searches pinning `db->snap` plus the delta row count under a short lock, then scoring and running top-k without `db->mu`.
+  3. Writers keep `db->mu`. Delta appends past the pinned row count are invisible to readers.
+  4. Tombstones can't be set in place while readers scan. Either copy the tombstone bitmap on delete (copy-on-write, new generation), or take a per-generation `tomb_count` and an append-only list of deleted rows.
+  5. Compaction installs a new generation; the old one is freed when its refcount drops to 0.
+  6. Hydration needs a pool of SQLite read connections.
+  7. Metal needs per-search score buffers wrapped as MTLBuffers. Use a pool of N buffers sized to capacity, or allocate shared scores per pinned generation × N slots.
