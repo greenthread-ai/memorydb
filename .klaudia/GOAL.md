@@ -86,7 +86,7 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
 - [ ] `make report` regenerates `docs/decision.md` with the **unchanged** gates.
   - A new "V0.1 measurements" section covers write-to-searchable, concurrent search, the agent benchmark, the large tier, and a comparison with V0.
   - It gives an explicit recommendation on whether the batched-GPU optimisation cycle is worth doing.
-- [ ] The README documents the Python SDK, the demo, `bench-agents` and `bench-large`.
+- [x] The README documents the Python SDK, the demo, `bench-agents` and `bench-large`.
 
 ## Verify
 
@@ -154,8 +154,13 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - **New finding:** with real agent processes on the same machine, Metal wins aggregate throughput at 64K+ (by 25–40% at 16 agents). In the native-only concurrency test, CPU threads won. The agents consume CPU, so offloading the scan to the GPU frees cores, even though memory bandwidth is shared.
   - `mem_ready` (6e2f492) gives an O(1) `/readyz`.
 - **Phase 3 complete.** Still open: the Phase 2 throughput criterion, which needs the user's decision.
-- **Next step: Phase 4.**
-  1. Update the README: Python SDK, `make sdk-test`, `make demo-agents`, `make bench-agents`, `make bench-large`.
-  2. Add `make bench-large`: bench/matrix with `-sizes 1048576,2097152 -dims 384,768 -batches 1 -budget-mib 6144`, with available-memory guards on. 2M×384 needs a dataset build, ~3 GiB.
-  3. Extend `bench/report` with a "V0.1 measurements" section reading the latest matrix (append, concurrency), `*-agents` and large-tier results, plus a V0 comparison and the batched-GPU recommendation.
-  4. Then the clean-machine run: ask the user to close Chrome and others. Run `make bench`, `bench-large`, `bench-agents`, `bench-real`, `report`.
+- **Phase 4 prep done (00af858):**
+  - `make bench-large` (writes `-large` runs).
+  - `bench/report` selects runs by kind. The agents run had been picked as "the matrix run", giving a bogus NO-GO; that's fixed.
+  - V0.1 measurements section in `docs/decision.md` (`bench/report/v01.go`): write-to-searchable vs V0 baseline d3dd439, concurrency, sustained, agents, large tier. The batched-GPU recommendation stays **Pending** until agents, large-tier and V0.1 concurrency evidence all exist.
+  - README updated (SDK, demo, targets, layout, V0.1 behaviour).
+- **Still open:** the Phase 2 throughput criterion. It needs the user's decision (accept the memory-bandwidth ceiling / re-scope / FP16 experiment).
+- **Next step: the clean-machine run.** It needs the user. Available memory is ~4 GiB with apps open; `bench-large` 1M×768 needs ~5.5 GiB free.
+  1. Ask the user to close Chrome, Slack, the VM etc. and to confirm.
+  2. Then run, in the background with notes: `make doctor build test sanitize tsan test-metal verify sdk-test`, start the embed server, then `make bench`, `bench-large`, `bench-agents`, `bench-real`, `report`.
+  3. Commit the results and the regenerated `docs/decision.md`, and tick the Phase 4 items that are measured.
