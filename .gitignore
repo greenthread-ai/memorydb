@@ -6,3 +6,4 @@ bin/
 models/
 .run/
 bench/data/
+__pycache__/
