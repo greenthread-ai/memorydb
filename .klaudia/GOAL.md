@@ -193,7 +193,7 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - The goal can't be marked complete until then.
 - **Phase 5 done:**
   - Batching engine: 019d13a. Tiled CPU kernels with bitwise-identical batched scores: 18315f2. Report updates: a6ff59c, e0bf457.
-  - Formal run on a quiet machine (VM and Docker gone), Verify block PASS (`.run/verify-p5.log`, 1 h 17 m). Results: `bench/results/20261201T082448Z-a6ff59c` (matrix with batching A/B), `-large`, `-agents`, `-real`. `docs/decision.md` regenerated via `make report` (commit 9c3a8ad).
+  - Formal run on a quiet machine (VM and Docker gone), Verify block PASS (`.run/verify-p5.log`, 1 h 17 m). Results: `bench/results/20261201T082448Z-a6ff59c` (matrix with batching A/B), `-large`, `-agents`, `-real`. `docs/decision.md` regenerated via `make report` (commit cd6795f).
   - CPU lane sweep (`.run/lanes.log`, 3 repeats at 64K×384): 2 lanes (default) and 4 tie; 1 and 3 are worse.
   - **Batching A/B at 8 clients:**
 
