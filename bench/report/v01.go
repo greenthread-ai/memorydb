@@ -166,7 +166,11 @@ func renderV01(cur *v01Matrix, curDir string) string {
 		fmt.Fprintf(&b, "\n### Large synthetic tier\n\nNot measured yet (`make bench-large` on a machine with ~6 GiB available).\n")
 	}
 
-	b.WriteString(recommendation(cur, &ag, haveAg, &lg, haveLg))
+	if hasBatchAB(cur.Concurrency) {
+		b.WriteString(cycleOutcome(cur.Concurrency))
+	} else {
+		b.WriteString(recommendation(cur, &ag, haveAg, &lg, haveLg))
+	}
 	return b.String()
 }
 
@@ -339,4 +343,59 @@ func phase2Criterion(cs []concResult) string {
 		}
 	}
 	return ""
+}
+
+func hasBatchAB(cs []concResult) bool {
+	for _, c := range cs {
+		if c.Batching == "off" {
+			return true
+		}
+	}
+	return false
+}
+
+// cycleOutcome reports the batched-scoring optimization cycle (V0.1 Phase 5)
+// as a same-build A/B: batching on (engine default) vs off (batch_max=1).
+func cycleOutcome(cs []concResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n### Optimization cycle outcome: batched scoring (same-build A/B, median across runs)\n\n")
+	fmt.Fprintf(&b, "| dataset | backend | 4 clients off → on QPS | change | 8 clients off → on QPS | change | p95 @ 8 clients off → on ms |\n|---|---|---|---|---|---|---|\n")
+	type key struct{ ds, be string }
+	on, off := map[key]concResult{}, map[key]concResult{}
+	var keys []key
+	for _, c := range cs {
+		k := key{c.Dataset, c.Backend}
+		switch c.Batching {
+		case "on":
+			on[k] = c
+			keys = append(keys, k)
+		case "off":
+			off[k] = c
+		}
+	}
+	lv := func(c concResult, n int) concLevel {
+		for _, l := range c.Levels {
+			if l.Clients == n {
+				return l
+			}
+		}
+		return concLevel{}
+	}
+	for _, k := range keys {
+		a, ok := off[k]
+		if !ok {
+			continue
+		}
+		o4, n4, o8, n8 := lv(a, 4), lv(on[k], 4), lv(a, 8), lv(on[k], 8)
+		if o4.MedQPS == 0 || o8.MedQPS == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "| %s | %s | %.0f → %.0f | %+.0f%% | %.0f → %.0f | %+.0f%% | %.1f → %.1f |\n", k.ds, k.be,
+			o4.MedQPS, n4.MedQPS, (n4.MedQPS/o4.MedQPS-1)*100, o8.MedQPS, n8.MedQPS, (n8.MedQPS/o8.MedQPS-1)*100,
+			o8.MedP95, n8.MedP95)
+	}
+	b.WriteString("\nThe gates allow at most one targeted optimization cycle before reassessment; this report is that reassessment. ")
+	b.WriteString("Batched scoring reads the matrix once per batch, so it raises concurrent throughput and cuts tail latency; ")
+	b.WriteString("it does not change single-query latency, which is what the practical 2x gate measures.\n")
+	return b.String()
 }
