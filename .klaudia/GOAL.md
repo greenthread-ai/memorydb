@@ -103,7 +103,7 @@ scripts/embed-server.sh start && make demo-mcp
   - New native `mem_namespace_stats` (ABI v4).
   - 4 integration tests with the go-sdk client against the real `httpapi` handler.
   - `make test`, `sanitize`, `tsan`, `test-metal` and `sdk-test` all pass.
-- **Phase 2 done (6c12e57):** `scripts/mcp-klaudia-demo.sh` / `make demo-mcp` PASS. Recorded in `docs/mcp-demo.md`: klaudia 2.1.66, claude-opus-5-5; bob recalled alice's team fact (author=alice); her private fact never reached bob.
+- **Phase 2 done (c5f0c2c):** `scripts/mcp-klaudia-demo.sh` / `make demo-mcp` PASS. Recorded in `docs/mcp-demo.md`: klaudia 2.1.66, claude-opus-5-5; bob recalled alice's team fact (author=alice); her private fact never reached bob.
   - **klaudia bug found:** `inputSchemaParam` in `pkg/agent/loop.go` drops `input_schema` for parameterless MCP tools, so the API rejects every request.
   - Workaround here: `memory_stats` has an optional `scope`, and a test asserts every tool has non-empty `properties`.
   - The bug was reported to the user and needs a fix in the klaudia repo (not changed here).
