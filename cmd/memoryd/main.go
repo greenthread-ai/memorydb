@@ -59,7 +59,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 		return err
 	}
 	db, err := memory.Open(memory.Options{Path: cfg.DBPath, Backend: cfg.Backend,
-		MaxNativeBytes: cfg.MaxNativeBytes, Profile: cfg.Profile(), AutoGPUMinRows: cfg.AutoGPUMinRows})
+		MaxNativeBytes: cfg.MaxNativeBytes, Profile: cfg.Profile(), AutoGPUMinRows: cfg.AutoGPUMinRows, BatchMax: cfg.BatchMax})
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}

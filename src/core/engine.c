@@ -14,6 +14,9 @@
 #define HOOK(db, flag) false
 #endif
 
+static mem_status batcher_init(mem_batcher *b, uint32_t lanes);
+static void batcher_destroy(mem_batcher *b);
+
 /* ------------------------------------------------------------------ open */
 
 static mem_status slot_init(mem_db *db, uint32_t i, const mem_backend_ops *ops, char *msg,
@@ -119,6 +122,8 @@ mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) 
         free(db);
         return mem_fail(err, MEM_ERR_INTERNAL, "mutex init failed");
     }
+    db->batch_max = opts->batch_max == 0 ? MEM_BATCH_MAX
+                    : (opts->batch_max > MEM_BATCH_MAX ? MEM_BATCH_MAX : opts->batch_max);
     db->path = strdup(opts->path);
     if (db->path == NULL) {
         mem_close(db);
@@ -130,6 +135,15 @@ mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) 
     db->dirty = true;
 
     mem_status st = select_backend(db, opts, err);
+    for (uint32_t i = 0; st == MEM_OK && i < db->nslots; i++) {
+        /* GPU submissions serialize on the device: one lane, batch the rest.
+         * CPU: two concurrent scans before batching kicks in. */
+        if (batcher_init(&db->batchers[i], db->slots[i].caps.gpu ? 1u : 2u) != MEM_OK) {
+            st = mem_fail(err, MEM_ERR_INTERNAL, "batcher init failed");
+        } else {
+            db->nbatchers++;
+        }
+    }
     if (st == MEM_OK) {
         st = mem_schema_open(db, opts, err);
     }
@@ -160,6 +174,9 @@ void mem_close(mem_db *db) {
         sqlite3_close_v2(db->readers[i].sql);
     }
     sqlite3_close_v2(db->sql);
+    for (uint32_t i = 0; i < db->nbatchers; i++) {
+        batcher_destroy(&db->batchers[i]);
+    }
     pthread_cond_destroy(&db->rcv);
     pthread_mutex_destroy(&db->rmu);
     pthread_mutex_destroy(&db->mu);
@@ -776,6 +793,218 @@ static void scratch_put(mem_db *db, mem_scratch sc) {
     }
 }
 
+/* ------------------------------------------------------------ batching */
+
+static mem_status batcher_init(mem_batcher *b, uint32_t lanes) {
+    if (pthread_mutex_init(&b->mu, NULL) != 0) {
+        return MEM_ERR_INTERNAL;
+    }
+    if (pthread_cond_init(&b->cv, NULL) != 0) {
+        pthread_mutex_destroy(&b->mu);
+        return MEM_ERR_INTERNAL;
+    }
+    b->lanes = lanes;
+    b->running = 0;
+    b->pending = NULL;
+    return MEM_OK;
+}
+
+static void batcher_destroy(mem_batcher *b) {
+    pthread_cond_destroy(&b->cv);
+    pthread_mutex_destroy(&b->mu);
+}
+
+/* Adds a member's ranges to the batch union if compatible: every range the
+ * two share by index must start at the same row. Union ends are the max. */
+static bool union_add(mem_batch *b, const mem_row_range *r, uint32_t n) {
+    uint32_t common = n < b->nuni ? n : b->nuni;
+    for (uint32_t i = 0; i < common; i++) {
+        if (r[i].lo != b->uni[i].lo) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0; i < common; i++) {
+        if (r[i].hi > b->uni[i].hi) {
+            b->uni[i].hi = r[i].hi;
+        }
+    }
+    for (uint32_t i = common; i < n; i++) {
+        b->uni[b->nuni++] = r[i];
+    }
+    return true;
+}
+
+/* Executes a batch (caller is its leader and holds a lane): scores the
+ * union of ranges for all members in one backend submission, publishes
+ * per-member results and frees the lane. The leader must then run its own
+ * top-k (member_finish) and call batch_release, which waits for every
+ * member before returning the score buffer. */
+static mem_scratch run_batch(mem_db *db, uint32_t slot, mem_batch *b, mem_batcher *bt,
+                             size_t *offs) {
+    const struct mem_backend_slot *be = &db->slots[slot];
+    const uint32_t dim = b->snap->dim;
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < b->nuni; i++) {
+        offs[i] = (size_t)total;
+        total += b->uni[i].hi - b->uni[i].lo;
+    }
+    mem_status st = MEM_OK;
+    char msg[200] = {0};
+    mem_backend_timing tm = {0};
+    mem_scratch sc = {0};
+    float *qs = NULL;
+    mem_error err = {{0}};
+    pthread_mutex_lock(&db->mu);
+    st = scratch_get(db, total * b->n, &sc, &err);
+    pthread_mutex_unlock(&db->mu);
+    if (st != MEM_OK) {
+        snprintf(msg, sizeof msg, "%s", err.message);
+    } else if (b->n == 1) {
+        st = be->ops->score(be->state, b->snap->backend_snap[slot], b->m[0]->q, b->uni, b->nuni,
+                            sc.buf, sc.alloc, &tm, msg, sizeof msg);
+    } else {
+        qs = malloc((size_t)b->n * dim * sizeof(float));
+        if (qs == NULL) {
+            st = MEM_ERR_RESOURCE;
+            snprintf(msg, sizeof msg, "out of memory for batched queries");
+        } else {
+            for (uint32_t j = 0; j < b->n; j++) {
+                memcpy(qs + (size_t)j * dim, b->m[j]->q, (size_t)dim * sizeof(float));
+            }
+            st = be->ops->score_batch(be->state, b->snap->backend_snap[slot], qs, b->n, b->uni,
+                                      b->nuni, sc.buf, sc.alloc, total, &tm, msg, sizeof msg);
+        }
+    }
+    free(qs);
+
+    /* Per-member offsets: a member's range i maps to union range i. */
+    pthread_mutex_lock(&bt->mu);
+    b->remaining = b->n;
+    for (uint32_t j = 0; j < b->n; j++) {
+        mem_batch_member *m = b->m[j];
+        m->st = st;
+        snprintf(m->msg, sizeof m->msg, "%s", msg);
+        m->bt = tm;
+        m->batch_size = b->n;
+        m->scores = st == MEM_OK ? sc.buf + (size_t)j * total : NULL;
+        m->offs = offs;
+        m->done = true;
+    }
+    bt->running--; /* the lane is free while members run top-k */
+    pthread_cond_broadcast(&bt->cv);
+    pthread_mutex_unlock(&bt->mu);
+    return sc;
+}
+
+/* Leader: waits until every member has consumed the shared scores, then
+ * returns the score buffer and counts the submission. */
+static void batch_release(mem_db *db, mem_batch *b, mem_batcher *bt, mem_scratch sc) {
+    pthread_mutex_lock(&bt->mu);
+    while (b->remaining > 0) {
+        pthread_cond_wait(&bt->cv, &bt->mu);
+    }
+    pthread_mutex_unlock(&bt->mu);
+    pthread_mutex_lock(&db->mu);
+    if (sc.buf != NULL) {
+        scratch_put(db, sc);
+    }
+    db->submissions++;
+    if (b->n > 1) {
+        db->batched_queries += b->n;
+    }
+    pthread_mutex_unlock(&db->mu);
+}
+
+/* Member side after results are published: top-k over its own ranges. */
+static void member_finish(mem_batcher *bt, mem_batch *b, mem_batch_member *m, mem_snapshot *s,
+                          uint32_t top_k, mem_topk_item *items, uint32_t *n, uint64_t *live) {
+    if (m->st == MEM_OK) {
+        *n = mem_topk(s, m->scores, m->ranges, m->nranges, m->offs, top_k, items, live);
+    }
+    pthread_mutex_lock(&bt->mu);
+    b->remaining--;
+    pthread_cond_broadcast(&bt->cv);
+    pthread_mutex_unlock(&bt->mu);
+}
+
+/* Scores one search, coalescing it with concurrent compatible searches when
+ * every lane of the backend is busy. Returns the backend status. */
+static mem_status batched_score(mem_db *db, uint32_t slot, mem_snapshot *s, const float *q,
+                                const mem_row_range *ranges, uint32_t nranges, uint32_t top_k,
+                                mem_topk_item *items, uint32_t *n, uint64_t *live,
+                                mem_batch_member *me) {
+    mem_batcher *bt = &db->batchers[slot];
+    *me = (mem_batch_member){.q = q, .ranges = ranges, .nranges = nranges};
+    mem_batch mine;
+    mem_batch *b = NULL;
+    bool leader = false;
+
+    pthread_mutex_lock(&bt->mu);
+    if (bt->running < bt->lanes && bt->pending == NULL) {
+        /* Idle lane: score now, alone. */
+        bt->running++;
+        mine.snap = s;
+        mine.n = 0;
+        mine.nuni = 0;
+        b = &mine;
+        leader = true;
+    } else if (bt->pending != NULL && bt->pending->snap == s && bt->pending->n < db->batch_max &&
+               union_add(bt->pending, ranges, nranges)) {
+        b = bt->pending; /* follower */
+    } else if (bt->pending == NULL && db->batch_max > 1) {
+        /* All lanes busy: start the next batch and lead it. */
+        mine.snap = s;
+        mine.n = 0;
+        mine.nuni = 0;
+        b = &mine;
+        leader = true;
+        bt->pending = b;
+        union_add(b, ranges, nranges);
+        b->m[b->n++] = me;
+        while (bt->running >= bt->lanes) {
+            pthread_cond_wait(&bt->cv, &bt->mu);
+        }
+        bt->pending = NULL;
+        bt->running++;
+        pthread_mutex_unlock(&bt->mu);
+        size_t offs[1 + MEM_DELTA_MAX_RUNS];
+        mem_scratch sc = run_batch(db, slot, b, bt, offs);
+        member_finish(bt, b, me, s, top_k, items, n, live);
+        batch_release(db, b, bt, sc);
+        return me->st;
+    } else {
+        /* Incompatible with the pending batch, batch full, or batching
+         * disabled: wait for a lane without batching. */
+        while (bt->running >= bt->lanes) {
+            pthread_cond_wait(&bt->cv, &bt->mu);
+        }
+        bt->running++;
+        mine.snap = s;
+        mine.n = 0;
+        mine.nuni = 0;
+        b = &mine;
+        leader = true;
+    }
+    if (leader) {
+        union_add(b, ranges, nranges);
+        b->m[b->n++] = me;
+        pthread_mutex_unlock(&bt->mu);
+        size_t offs[1 + MEM_DELTA_MAX_RUNS];
+        mem_scratch sc = run_batch(db, slot, b, bt, offs);
+        member_finish(bt, b, me, s, top_k, items, n, live);
+        batch_release(db, b, bt, sc);
+        return me->st;
+    }
+    /* Follower: wait for the leader to publish results. */
+    b->m[b->n++] = me;
+    while (!me->done) {
+        pthread_cond_wait(&bt->cv, &bt->mu);
+    }
+    pthread_mutex_unlock(&bt->mu);
+    member_finish(bt, b, me, s, top_k, items, n, live);
+    return me->st;
+}
+
 /* ---------------------------------------------------------------- search */
 
 /* Search protocol: (1) under mu: rebuild if dirty, pin the current
@@ -803,7 +1032,6 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_res
     mem_row_range ranges[1 + MEM_DELTA_MAX_RUNS];
     uint64_t scan = 0, live = 0;
     uint32_t nranges = 0;
-    mem_scratch sc = {0};
     mem_snapshot *s = NULL;
 
     pthread_mutex_lock(&db->mu);
@@ -818,13 +1046,6 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_res
     }
     s = db->snap;
     nranges = mem_snapshot_ranges(s, req->namespace_, req->conversation_id, ranges, &scan);
-    if (scan > 0) {
-        mem_status st = scratch_get(db, scan, &sc, err);
-        if (st != MEM_OK) {
-            pthread_mutex_unlock(&db->mu);
-            return st;
-        }
-    }
     s->refs++;
     pthread_mutex_unlock(&db->mu);
 
@@ -836,23 +1057,19 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_res
     bool dispatched = false, gpu = false;
     if (scan > 0) {
         uint64_t s0 = mem_now_ns();
-        mem_backend_timing bt = {0};
-        char msg[200] = {0};
-        st = b->ops->score(b->state, s->backend_snap[slot], q, ranges, nranges, sc.buf, sc.alloc,
-                           &bt, msg, sizeof msg);
+        mem_batch_member me;
+        st = batched_score(db, slot, s, q, ranges, nranges, req->top_k, items, &n, &live, &me);
         dispatched = true;
         if (st != MEM_OK) {
-            mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, msg);
+            mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, me.msg);
         } else {
-            gpu = bt.gpu_completed != 0;
-            tm.gpu_ns = bt.gpu_ns;
-            uint64_t s1 = mem_now_ns();
-            n = mem_topk(s, sc.buf, ranges, nranges, req->top_k, items, &live);
-            uint64_t s2 = mem_now_ns();
-            tm.score_ns = s1 - s0;
-            tm.dispatch_ns = bt.dispatch_ns;
-            tm.sync_ns = bt.sync_ns;
-            tm.topk_ns = s2 - s1;
+            gpu = me.bt.gpu_completed != 0;
+            tm.gpu_ns = me.bt.gpu_ns;
+            /* score_ns includes any wait for a lane or batch; top-k is folded in. */
+            tm.score_ns = mem_now_ns() - s0;
+            tm.dispatch_ns = me.bt.dispatch_ns;
+            tm.sync_ns = me.bt.sync_ns;
+            tm.batch_size = me.batch_size;
         }
     }
     if (st == MEM_OK) {
@@ -867,9 +1084,6 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_res
     }
 
     pthread_mutex_lock(&db->mu);
-    if (sc.buf != NULL) {
-        scratch_put(db, sc);
-    }
     mem_snapshot_unpin(db, s);
     if (dispatched) {
         db->dispatches++;
@@ -1065,6 +1279,8 @@ mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err) {
             .tombstones = db->snap ? db->snap->tomb_count : 0,
             .compactions = db->compactions,
             .delta_publishes = db->delta_publishes,
+            .submissions = db->submissions,
+            .batched_queries = db->batched_queries,
             .db_bytes = (uint64_t)(pages * psize),
         };
         snprintf(out->profile_id, sizeof out->profile_id, "%s",

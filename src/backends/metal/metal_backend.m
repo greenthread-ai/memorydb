@@ -18,6 +18,10 @@ typedef struct {
     uint32_t lo, rows, dim, vec4, out_off;
 } DotParams;
 
+typedef struct {
+    uint32_t lo, rows, dim, vec4, out_off, nq, stride;
+} DotBatchParams;
+
 static const NSUInteger kSimdgroupsPerThreadgroup = 8;
 static const NSUInteger kThreadsPerSimdgroup = 32;
 
@@ -25,6 +29,7 @@ static const NSUInteger kThreadsPerSimdgroup = 32;
 @property(nonatomic, strong) id<MTLDevice> device;
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, strong) id<MTLComputePipelineState> pipeline;
+@property(nonatomic, strong) id<MTLComputePipelineState> batchPipeline;
 @property(nonatomic, copy) NSString *deviceName;
 @end
 @implementation MemMetalState
@@ -72,6 +77,16 @@ static mem_status metal_create(void **state, char *msg, size_t msg_len) {
                      cstr(error.localizedDescription, "missing function"));
             return MEM_ERR_UNAVAILABLE;
         }
+        id<MTLFunction> bfn = [lib newFunctionWithName:@"mem_dot_batch"];
+        id<MTLComputePipelineState> bpso =
+            bfn ? [dev newComputePipelineStateWithFunction:bfn error:&error] : nil;
+        if (bpso == nil || bpso.threadExecutionWidth != kThreadsPerSimdgroup ||
+            bpso.maxTotalThreadsPerThreadgroup <
+                kSimdgroupsPerThreadgroup * kThreadsPerSimdgroup) {
+            snprintf(msg, msg_len, "batch pipeline creation failed: %s",
+                     cstr(error.localizedDescription, "unsupported limits"));
+            return MEM_ERR_UNAVAILABLE;
+        }
         if (pso.threadExecutionWidth != kThreadsPerSimdgroup ||
             pso.maxTotalThreadsPerThreadgroup < kSimdgroupsPerThreadgroup * kThreadsPerSimdgroup) {
             snprintf(msg, msg_len, "unsupported GPU (simd width %lu, max threads %lu)",
@@ -88,6 +103,7 @@ static mem_status metal_create(void **state, char *msg, size_t msg_len) {
         s.device = dev;
         s.queue = q;
         s.pipeline = pso;
+        s.batchPipeline = bpso;
         s.deviceName = dev.name;
         *state = (__bridge_retained void *)s;
         return MEM_OK;
@@ -222,6 +238,89 @@ static mem_status metal_score(void *state, void *snap, const float *query,
     }
 }
 
+static mem_status metal_score_batch(void *state, void *snap, const float *queries, uint32_t nq,
+                                    const mem_row_range *ranges, uint32_t nranges, float *out,
+                                    size_t out_alloc, uint64_t stride, mem_backend_timing *timing,
+                                    char *msg, size_t msg_len) {
+    @autoreleasepool {
+        MemMetalState *s = (__bridge MemMetalState *)state;
+        MemMetalSnapshot *ms = (__bridge MemMetalSnapshot *)snap;
+        if (nq == 0 || nq > MEM_BATCH_MAX || ms.dim > MEM_MAX_DIM) {
+            return MEM_ERR_INTERNAL;
+        }
+        uint64_t total = 0;
+        for (uint32_t r = 0; r < nranges; r++) {
+            if (ranges[r].lo > ranges[r].hi || ranges[r].hi > ms.rows) {
+                return MEM_ERR_INTERNAL;
+            }
+            total += ranges[r].hi - ranges[r].lo;
+        }
+        if (total == 0) {
+            *timing = (mem_backend_timing){0};
+            return MEM_OK;
+        }
+        if (total > stride || stride > UINT32_MAX ||
+            (nq - 1) * stride + total > (uint64_t)(out_alloc / sizeof(float))) {
+            return MEM_ERR_INTERNAL;
+        }
+        uint64_t t0 = now_ns();
+        id<MTLBuffer> outBuf = [s.device newBufferWithBytesNoCopy:out
+                                                           length:out_alloc
+                                                          options:MTLResourceStorageModeShared
+                                                      deallocator:nil];
+        id<MTLBuffer> qBuf =
+            [s.device newBufferWithBytes:queries
+                                  length:(NSUInteger)nq * ms.dim * sizeof(float)
+                                 options:MTLResourceStorageModeShared];
+        id<MTLCommandBuffer> cb = [s.queue commandBufferWithUnretainedReferences];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        if (outBuf == nil || qBuf == nil || cb == nil || enc == nil) {
+            snprintf(msg, msg_len, "command buffer creation failed");
+            return MEM_ERR_UNAVAILABLE;
+        }
+        [enc setComputePipelineState:s.batchPipeline];
+        [enc setBuffer:ms.matrix offset:0 atIndex:0];
+        [enc setBuffer:qBuf offset:0 atIndex:1];
+        [enc setBuffer:outBuf offset:0 atIndex:2];
+        uint32_t off = 0;
+        for (uint32_t r = 0; r < nranges; r++) {
+            if (ranges[r].hi == ranges[r].lo) {
+                continue;
+            }
+            DotBatchParams p = {.lo = (uint32_t)ranges[r].lo,
+                                .rows = (uint32_t)(ranges[r].hi - ranges[r].lo),
+                                .dim = ms.dim,
+                                .vec4 = (ms.dim % 4 == 0) ? 1u : 0u,
+                                .out_off = off,
+                                .nq = nq,
+                                .stride = (uint32_t)stride};
+            off += p.rows;
+            [enc setBytes:&p length:sizeof p atIndex:3];
+            NSUInteger groups =
+                (p.rows + kSimdgroupsPerThreadgroup - 1) / kSimdgroupsPerThreadgroup;
+            [enc dispatchThreadgroups:MTLSizeMake(groups, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(kSimdgroupsPerThreadgroup * kThreadsPerSimdgroup,
+                                                  1, 1)];
+        }
+        [enc endEncoding];
+        [cb commit];
+        uint64_t t1 = now_ns();
+        [cb waitUntilCompleted];
+        uint64_t t2 = now_ns();
+        if (cb.status != MTLCommandBufferStatusCompleted) {
+            snprintf(msg, msg_len, "command buffer failed: %s",
+                     cstr(cb.error.localizedDescription, "unknown"));
+            return MEM_ERR_UNAVAILABLE;
+        }
+        double gpu = cb.GPUEndTime - cb.GPUStartTime;
+        *timing = (mem_backend_timing){.dispatch_ns = t1 - t0,
+                                       .sync_ns = t2 - t1,
+                                       .gpu_ns = gpu > 0 ? (uint64_t)(gpu * 1e9) : 0,
+                                       .gpu_completed = 1};
+        return MEM_OK;
+    }
+}
+
 static void metal_release(void *state, void *snap) {
     (void)state;
     if (snap != NULL) {
@@ -236,5 +335,6 @@ const mem_backend_ops mem_backend_metal_ops = {
     .capabilities = metal_capabilities,
     .load_snapshot = metal_load,
     .score = metal_score,
+    .score_batch = metal_score_batch,
     .release_snapshot = metal_release,
 };

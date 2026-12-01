@@ -73,6 +73,27 @@ static mem_status cpu_ref_score(void *state, void *snap, const float *query,
     return MEM_OK;
 }
 
+/* Reference batch: literally nq independent scalar scores. */
+static mem_status cpu_ref_score_batch(void *state, void *snap, const float *queries, uint32_t nq,
+                                      const mem_row_range *ranges, uint32_t nranges, float *out,
+                                      size_t out_alloc, uint64_t stride,
+                                      mem_backend_timing *timing, char *msg, size_t msg_len) {
+    const cpu_ref_snapshot *s = snap;
+    if (nq == 0 || (nq - 1) * stride > (uint64_t)(out_alloc / sizeof(float))) {
+        return MEM_ERR_INTERNAL;
+    }
+    for (uint32_t j = 0; j < nq; j++) {
+        size_t off = (size_t)j * stride;
+        mem_status st = cpu_ref_score(state, snap, queries + (size_t)j * s->dim, ranges, nranges,
+                                      out + off, out_alloc - off * sizeof(float), timing, msg,
+                                      msg_len);
+        if (st != MEM_OK) {
+            return st;
+        }
+    }
+    return MEM_OK;
+}
+
 static void cpu_ref_release(void *state, void *snap) {
     (void)state;
     free(snap);
@@ -84,5 +105,6 @@ const mem_backend_ops mem_backend_cpu_ref_ops = {
     .capabilities = cpu_ref_capabilities,
     .load_snapshot = cpu_ref_load,
     .score = cpu_ref_score,
+    .score_batch = cpu_ref_score_batch,
     .release_snapshot = cpu_ref_release,
 };

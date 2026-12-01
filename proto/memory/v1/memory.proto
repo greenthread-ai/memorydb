@@ -110,6 +110,7 @@ message Timings {
   uint64 hydrate_ns = 8;
   uint64 rebuild_ns = 9;
   uint64 gpu_ns = 10;
+  uint32 batch_size = 11;
 }
 
 message SearchResponse {
@@ -156,6 +157,8 @@ message StatsResponse {
   uint64 tombstones = 22;
   uint64 compactions = 23;
   uint64 delta_publishes = 24;
+  uint64 submissions = 25;
+  uint64 batched_queries = 26;
 }
 
 message BackupRequest {

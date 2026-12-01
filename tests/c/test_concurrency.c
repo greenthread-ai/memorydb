@@ -203,6 +203,104 @@ static void run(mem_backend_kind kind, const char *name) {
     mem_close(db);
 }
 
+/* Batched parity: many threads query a static corpus at once so batches
+ * form; every result must equal the scalar reference computed alone, and
+ * the stats must show that queries really shared submissions. */
+enum { BP_THREADS = 8, BP_QUERIES = 60, BP_ROWS = 20000 };
+
+typedef struct bp_arg {
+    mem_db *db;
+    int id;
+    mem_results *res[BP_QUERIES];
+} bp_arg;
+
+static void bp_query(int t, int i, float *q) {
+    uint64_t seed = 900 + (uint64_t)(t * BP_QUERIES + i);
+    for (int j = 0; j < DIM; j++) q[j] = rng_float(&seed);
+}
+
+static void *bp_worker(void *arg) {
+    bp_arg *a = arg;
+    for (int i = 0; i < BP_QUERIES; i++) {
+        float q[DIM];
+        bp_query(a->id, i, q);
+        /* Alternate filters: same namespace (batchable) and a conversation
+         * filter (incompatible ranges: must run unbatched, still correct). */
+        mem_search_request req = {.struct_size = sizeof req, .namespace_ = k_ns[i % 2],
+                                  .conversation_id = i % 5 == 4 ? "c" : NULL, .query = q,
+                                  .dim = DIM, .top_k = 10};
+        mem_error err = {{0}};
+        if (mem_search(a->db, &req, &a->res[i], &err) != MEM_OK) {
+            fprintf(stderr, "  search: %s\n", err.message);
+            a->res[i] = NULL;
+        }
+    }
+    return NULL;
+}
+
+static void batched_parity(mem_backend_kind kind, const char *name) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/bp-%s.db", g_dir, name);
+    mem_db *db = open_db(path, kind);
+    CHECK(db != NULL);
+    if (db == NULL) return;
+    uint64_t seed = 31;
+    for (int i = 0; i < BP_ROWS; i++) {
+        float v[DIM];
+        for (int j = 0; j < DIM; j++) v[j] = rng_float(&seed);
+        char id[32];
+        snprintf(id, sizeof id, "bp-%d", i);
+        mem_append_result r;
+        append_one(db, k_ns[i % 2], id, v, &r);
+    }
+    pthread_t th[BP_THREADS];
+    static bp_arg args[BP_THREADS];
+    for (int t = 0; t < BP_THREADS; t++) {
+        args[t] = (bp_arg){.db = db, .id = t};
+        pthread_create(&th[t], NULL, bp_worker, &args[t]);
+    }
+    for (int t = 0; t < BP_THREADS; t++) pthread_join(th[t], NULL);
+    mem_stats_out st = {.struct_size = sizeof st};
+    mem_error err = {{0}};
+    mem_stats(db, &st, &err);
+    mem_db *ref = open_db(path, MEM_BACKEND_CPU_REF);
+    int mism = 0;
+    for (int t = 0; t < BP_THREADS && ref; t++) {
+        for (int i = 0; i < BP_QUERIES; i++) {
+            float q[DIM];
+            bp_query(t, i, q);
+            mem_search_request req = {.struct_size = sizeof req, .namespace_ = k_ns[i % 2],
+                                      .conversation_id = i % 5 == 4 ? "c" : NULL, .query = q,
+                                      .dim = DIM, .top_k = 10};
+            mem_results *want = NULL;
+            CHECK(mem_search(ref, &req, &want, &err) == MEM_OK);
+            mem_results *got = args[t].res[i];
+            CHECK(got != NULL && want != NULL);
+            if (got && want) {
+                CHECK(got->count == want->count && got->eligible == want->eligible);
+                for (uint32_t h = 0; h < got->count && h < want->count; h++) {
+                    CHECK(fabsf(got->hits[h].score - want->hits[h].score) <= 1e-4f);
+                    if (got->hits[h].chunk_id != want->hits[h].chunk_id &&
+                        fabsf(got->hits[h].score - want->hits[h].score) > 1e-6f) {
+                        mism++;
+                    }
+                }
+            }
+            mem_free_results(want);
+            mem_free_results(got);
+        }
+    }
+    CHECK(mism == 0);
+    printf("  %-8s batched parity: %d searches, %llu submissions, %llu batched queries, mismatches %d\n",
+           st.backend, BP_THREADS * BP_QUERIES, (unsigned long long)st.submissions,
+           (unsigned long long)st.batched_queries, mism);
+    CHECK(st.batched_queries > 0);                       /* batches really formed */
+    CHECK(st.submissions < (uint64_t)(BP_THREADS * BP_QUERIES)); /* fewer submissions than searches */
+    CHECK(st.backend_dispatches >= (uint64_t)(BP_THREADS * BP_QUERIES)); /* counters stay per query */
+    mem_close(ref);
+    mem_close(db);
+}
+
 int main(void) {
     snprintf(g_dir, sizeof g_dir, "%s/memdb-conc-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     if (mkdtemp(g_dir) == NULL) {
@@ -213,10 +311,14 @@ int main(void) {
     char buf[128];
     snprintf(buf, sizeof buf, "%s", list && *list ? list : "cpu");
     for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
-        if (strcmp(tok, "cpu") == 0) run(MEM_BACKEND_CPU, "cpu");
-        else if (strcmp(tok, "cpu-ref") == 0) run(MEM_BACKEND_CPU_REF, "cpu-ref");
-        else if (strcmp(tok, "metal") == 0) run(MEM_BACKEND_METAL, "metal");
-        else if (strcmp(tok, "auto") == 0) run(MEM_BACKEND_AUTO, "auto");
+        mem_backend_kind kind;
+        if (strcmp(tok, "cpu") == 0) kind = MEM_BACKEND_CPU;
+        else if (strcmp(tok, "cpu-ref") == 0) kind = MEM_BACKEND_CPU_REF;
+        else if (strcmp(tok, "metal") == 0) kind = MEM_BACKEND_METAL;
+        else if (strcmp(tok, "auto") == 0) kind = MEM_BACKEND_AUTO;
+        else continue;
+        run(kind, tok);
+        batched_parity(kind, tok);
     }
     printf("concurrency: %d checks, %d failures\n", atomic_load(&g_checks), atomic_load(&g_failures));
     if (atomic_load(&g_failures) == 0) {

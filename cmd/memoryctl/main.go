@@ -146,7 +146,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	defer lock.Release()
 	db, err := memory.Open(memory.Options{Path: cfg.DBPath, Backend: cfg.Backend,
-		MaxNativeBytes: cfg.MaxNativeBytes, Profile: cfg.Profile(), AutoGPUMinRows: cfg.AutoGPUMinRows})
+		MaxNativeBytes: cfg.MaxNativeBytes, Profile: cfg.Profile(), AutoGPUMinRows: cfg.AutoGPUMinRows, BatchMax: cfg.BatchMax})
 	if err != nil {
 		fmt.Fprintln(stderr, "open database:", err)
 		return 1

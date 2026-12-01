@@ -143,6 +143,7 @@ type Options struct {
 	SynchronousNormal bool
 	Profile           *Profile // nil = use the profile stored in the database
 	AutoGPUMinRows    uint64   // 0 = library default
+	BatchMax          uint32   // searches coalesced per backend submission; 0 = default (16), 1 = off
 }
 
 // DB is a handle to an open memory database. Safe for concurrent use; the
@@ -242,6 +243,7 @@ func Open(o Options) (*DB, error) {
 	opts.busy_timeout_ms = C.uint32_t(o.BusyTimeout / time.Millisecond)
 	opts.synchronous_normal = C.bool(o.SynchronousNormal)
 	opts.auto_gpu_min_rows = C.uint64_t(o.AutoGPUMinRows)
+	opts.batch_max = C.uint32_t(o.BatchMax)
 	if o.Profile != nil {
 		p := (*C.mem_profile)(a.alloc(int(unsafe.Sizeof(C.mem_profile{}))))
 		p.id = a.str(o.Profile.ID)
@@ -455,6 +457,7 @@ type Hit struct {
 // Timings are native durations for one search.
 type Timings struct {
 	Total, Score, Dispatch, Sync, TopK, Hydrate, Rebuild, GPU time.Duration
+	BatchSize                                                 uint32 // searches sharing the submission
 }
 
 // Results of a search, best first (score desc, chunk ID asc).
@@ -503,14 +506,15 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 		Backend:   C.GoString(res.backend),
 		ProfileID: C.GoString(res.profile_id),
 		Timings: Timings{
-			Total:    time.Duration(res.timings.total_ns),
-			Score:    time.Duration(res.timings.score_ns),
-			Dispatch: time.Duration(res.timings.dispatch_ns),
-			Sync:     time.Duration(res.timings.sync_ns),
-			TopK:     time.Duration(res.timings.topk_ns),
-			Hydrate:  time.Duration(res.timings.hydrate_ns),
-			Rebuild:  time.Duration(res.timings.rebuild_ns),
-			GPU:      time.Duration(res.timings.gpu_ns),
+			Total:     time.Duration(res.timings.total_ns),
+			Score:     time.Duration(res.timings.score_ns),
+			Dispatch:  time.Duration(res.timings.dispatch_ns),
+			Sync:      time.Duration(res.timings.sync_ns),
+			TopK:      time.Duration(res.timings.topk_ns),
+			Hydrate:   time.Duration(res.timings.hydrate_ns),
+			Rebuild:   time.Duration(res.timings.rebuild_ns),
+			GPU:       time.Duration(res.timings.gpu_ns),
+			BatchSize: uint32(res.timings.batch_size),
 		},
 	}
 	if res.count > 0 {
@@ -567,6 +571,7 @@ type Stats struct {
 	CPUDispatches, DBBytes                     uint64
 	DeltaRows, Tombstones, Compactions         uint64
 	DeltaPublishes                             uint64
+	Submissions, BatchedQueries                uint64
 }
 
 // Stats returns engine counters.
@@ -606,6 +611,8 @@ func (d *DB) Stats() (*Stats, error) {
 		Tombstones:        uint64(s.tombstones),
 		Compactions:       uint64(s.compactions),
 		DeltaPublishes:    uint64(s.delta_publishes),
+		Submissions:       uint64(s.submissions),
+		BatchedQueries:    uint64(s.batched_queries),
 	}, nil
 }
 

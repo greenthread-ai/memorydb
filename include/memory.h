@@ -23,6 +23,11 @@
  *     deletes set atomic tombstone bits.
  *   - Lock order: the engine lock and the reader-pool lock are never held
  *     together; no engine lock is held during backend scoring or hydration.
+ *   - Batching: when every scoring lane of a backend is busy, concurrent
+ *     searches over the same snapshot generation with compatible filters are
+ *     coalesced into one backend submission (up to batch_max queries) that
+ *     reads the matrix once. Results equal unbatched scoring. A search never
+ *     waits on a timer; with idle lanes it is scored immediately.
  *   - Visibility: a search that starts after an append or delete returns
  *     reflects it. A search concurrent with a delete may omit the deleted
  *     event (it is never returned after the delete is acknowledged).
@@ -57,7 +62,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 2u /* 2: mem_stats_out delta/tombstone/compaction counters */
+#define MEM_ABI_VERSION 3u /* 3: batched scoring (batch_max, submissions, batched_queries) */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -117,6 +122,8 @@ typedef struct mem_open_options {
     const mem_profile *profile;    /* NULL = use the profile stored in the DB */
     uint32_t debug_flags;          /* test hooks; ignored unless built with them */
     uint64_t auto_gpu_min_rows;    /* auto only; 0 = MEM_DEFAULT_AUTO_GPU_MIN_ROWS */
+    uint32_t batch_max;            /* max searches coalesced per backend submission;
+                                      0 = default (16), 1 = no batching */
 } mem_open_options;
 
 /* Test hooks (only honoured when built with MEM_ENABLE_TEST_HOOKS). */
@@ -189,6 +196,7 @@ typedef struct mem_timings {
     uint64_t hydrate_ns;      /* SQLite lookup of hit provenance */
     uint64_t rebuild_ns;      /* dirty-index rebuild performed by this call */
     uint64_t gpu_ns;          /* device-reported GPU execution time (supplementary) */
+    uint32_t batch_size;      /* searches that shared this search's submission (1 = alone) */
 } mem_timings;
 
 typedef struct mem_results {
@@ -217,14 +225,16 @@ typedef struct mem_stats_out {
     uint64_t native_allocs;   /* cumulative allocation count */
     uint64_t snapshot_rebuilds;
     uint64_t searches;
-    uint64_t backend_dispatches; /* native backend scoring calls (all backends) */
-    uint64_t gpu_dispatches;  /* GPU command buffers that completed successfully */
-    uint64_t cpu_dispatches;  /* CPU-backend scoring calls */
+    uint64_t backend_dispatches; /* searches scored by a backend (per query) */
+    uint64_t gpu_dispatches;  /* searches scored by a completed GPU submission */
+    uint64_t cpu_dispatches;  /* searches scored by a CPU backend */
     uint64_t db_bytes;        /* main database file size (excl. WAL) */
     uint64_t delta_rows;      /* vectors in the append-only delta segment */
     uint64_t tombstones;      /* deleted vectors masked until compaction */
     uint64_t compactions;     /* in-memory base+delta merges */
     uint64_t delta_publishes; /* writes published incrementally (no rebuild) */
+    uint64_t submissions;     /* backend scoring submissions (one per batch) */
+    uint64_t batched_queries; /* searches that shared a submission with others */
 } mem_stats_out;
 
 typedef struct mem_db mem_db;

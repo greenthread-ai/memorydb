@@ -35,12 +35,16 @@ static void sift_up(mem_topk_item *h, uint32_t i) {
 /* Deterministic exact top-k via a size-k min-heap (root = worst kept).
  * Output sorted best first. */
 uint32_t mem_topk(const mem_snapshot *s, const float *scores, const mem_row_range *ranges,
-                  uint32_t nranges, uint32_t k, mem_topk_item *out, uint64_t *live) {
+                  uint32_t nranges, const size_t *offs, uint32_t k, mem_topk_item *out,
+                  uint64_t *live) {
     uint32_t n = 0;
     uint64_t considered = 0;
     size_t off = 0;
     const bool tombs = mem_tomb_count(s) > 0;
     for (uint32_t r = 0; r < nranges && k > 0; r++) {
+        if (offs != NULL) {
+            off = offs[r];
+        }
         for (uint64_t i = ranges[r].lo; i < ranges[r].hi; i++, off++) {
             if (tombs && mem_tomb_get(s, i)) {
                 continue;

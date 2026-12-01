@@ -63,7 +63,7 @@ func TestGRPC(t *testing.T) {
 		t.Errorf("backup disabled: %v", err)
 	}
 	st, err := c.Stats(ctx, &pb.StatsRequest{})
-	if err != nil || st.Events != 1 || st.AbiVersion != 2 {
+	if err != nil || st.Events != 1 || st.AbiVersion != 3 {
 		t.Fatalf("stats %v %v", st, err)
 	}
 	if _, err := c.DeleteEvent(ctx, &pb.DeleteEventRequest{Namespace: "ns", EventId: "e1"}); err != nil {

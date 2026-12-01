@@ -101,6 +101,51 @@ static mem_status cpu_opt_score(void *state, void *snap, const float *query,
     return MEM_OK;
 }
 
+/* Rows per block: 64 rows x 768 dims x 4 B = 192 KiB, within the M2 P-core
+ * L2 slice; each block is streamed from memory once and reused from cache
+ * for every query in the batch. Per (row, query) the dot product is the same
+ * function as cpu_opt_score, so results are bitwise identical. */
+#define CPU_OPT_BLOCK_ROWS 64u
+
+static mem_status cpu_opt_score_batch(void *state, void *snap, const float *queries, uint32_t nq,
+                                      const mem_row_range *ranges, uint32_t nranges, float *out,
+                                      size_t out_alloc, uint64_t stride,
+                                      mem_backend_timing *timing, char *msg, size_t msg_len) {
+    (void)state;
+    (void)msg;
+    (void)msg_len;
+    const cpu_opt_snapshot *s = snap;
+    const size_t dim = s->dim;
+    uint64_t total = 0;
+    for (uint32_t r = 0; r < nranges; r++) {
+        if (ranges[r].lo > ranges[r].hi || ranges[r].hi > s->rows) {
+            return MEM_ERR_INTERNAL;
+        }
+        total += ranges[r].hi - ranges[r].lo;
+    }
+    if (nq == 0 || total > stride ||
+        (nq - 1) * stride + total > (uint64_t)(out_alloc / sizeof(float))) {
+        return MEM_ERR_INTERNAL;
+    }
+    size_t k = 0;
+    for (uint32_t r = 0; r < nranges; r++) {
+        for (uint64_t lo = ranges[r].lo; lo < ranges[r].hi; lo += CPU_OPT_BLOCK_ROWS) {
+            uint64_t hi = lo + CPU_OPT_BLOCK_ROWS < ranges[r].hi ? lo + CPU_OPT_BLOCK_ROWS : ranges[r].hi;
+            for (uint32_t j = 0; j < nq; j++) {
+                const float *q = queries + (size_t)j * dim;
+                float *o = out + (size_t)j * stride + k;
+                const float *row = s->matrix + (size_t)lo * dim;
+                for (uint64_t i = lo; i < hi; i++, row += dim) {
+                    *o++ = dot(row, q, dim);
+                }
+            }
+            k += hi - lo;
+        }
+    }
+    *timing = (mem_backend_timing){0};
+    return MEM_OK;
+}
+
 static void cpu_opt_release(void *state, void *snap) {
     (void)state;
     free(snap);
@@ -112,5 +157,6 @@ const mem_backend_ops mem_backend_cpu_opt_ops = {
     .capabilities = cpu_opt_capabilities,
     .load_snapshot = cpu_opt_load,
     .score = cpu_opt_score,
+    .score_batch = cpu_opt_score_batch,
     .release_snapshot = cpu_opt_release,
 };

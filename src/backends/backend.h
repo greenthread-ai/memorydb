@@ -60,8 +60,19 @@ typedef struct mem_backend_ops {
     mem_status (*score)(void *state, void *snap, const float *query, const mem_row_range *ranges,
                         uint32_t nranges, float *out, size_t out_alloc,
                         mem_backend_timing *timing, char *msg, size_t msg_len);
+    /* Batched form of score() for nq queries (row-major nq x dim): scores
+     * every row of every range in order; query j's k-th scored row goes to
+     * out[j * stride + k]. Results must equal nq separate score() calls.
+     * Reads each matrix row once for the whole batch (CPU: row blocks
+     * reused from cache; GPU: one submission). */
+    mem_status (*score_batch)(void *state, void *snap, const float *queries, uint32_t nq,
+                              const mem_row_range *ranges, uint32_t nranges, float *out,
+                              size_t out_alloc, uint64_t stride, mem_backend_timing *timing,
+                              char *msg, size_t msg_len);
     void (*release_snapshot)(void *state, void *snap);
 } mem_backend_ops;
+
+#define MEM_BATCH_MAX 16u
 
 extern const mem_backend_ops mem_backend_cpu_ref_ops;
 extern const mem_backend_ops mem_backend_cpu_opt_ops;

@@ -702,6 +702,7 @@ type Timings struct {
 	HydrateNs     uint64                 `protobuf:"varint,8,opt,name=hydrate_ns,json=hydrateNs,proto3" json:"hydrate_ns,omitempty"`
 	RebuildNs     uint64                 `protobuf:"varint,9,opt,name=rebuild_ns,json=rebuildNs,proto3" json:"rebuild_ns,omitempty"`
 	GpuNs         uint64                 `protobuf:"varint,10,opt,name=gpu_ns,json=gpuNs,proto3" json:"gpu_ns,omitempty"`
+	BatchSize     uint32                 `protobuf:"varint,11,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -802,6 +803,13 @@ func (x *Timings) GetRebuildNs() uint64 {
 func (x *Timings) GetGpuNs() uint64 {
 	if x != nil {
 		return x.GpuNs
+	}
+	return 0
+}
+
+func (x *Timings) GetBatchSize() uint32 {
+	if x != nil {
+		return x.BatchSize
 	}
 	return 0
 }
@@ -1041,6 +1049,8 @@ type StatsResponse struct {
 	Tombstones        uint64                 `protobuf:"varint,22,opt,name=tombstones,proto3" json:"tombstones,omitempty"`
 	Compactions       uint64                 `protobuf:"varint,23,opt,name=compactions,proto3" json:"compactions,omitempty"`
 	DeltaPublishes    uint64                 `protobuf:"varint,24,opt,name=delta_publishes,json=deltaPublishes,proto3" json:"delta_publishes,omitempty"`
+	Submissions       uint64                 `protobuf:"varint,25,opt,name=submissions,proto3" json:"submissions,omitempty"`
+	BatchedQueries    uint64                 `protobuf:"varint,26,opt,name=batched_queries,json=batchedQueries,proto3" json:"batched_queries,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1239,6 +1249,20 @@ func (x *StatsResponse) GetCompactions() uint64 {
 func (x *StatsResponse) GetDeltaPublishes() uint64 {
 	if x != nil {
 		return x.DeltaPublishes
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetSubmissions() uint64 {
+	if x != nil {
+		return x.Submissions
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetBatchedQueries() uint64 {
+	if x != nil {
+		return x.BatchedQueries
 	}
 	return 0
 }
@@ -1458,7 +1482,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\bbyte_end\x18\n" +
 	" \x01(\rR\abyteEnd\x12\x12\n" +
 	"\x04text\x18\v \x01(\tR\x04text\x12\x14\n" +
-	"\x05score\x18\f \x01(\x02R\x05score\"\x9f\x02\n" +
+	"\x05score\x18\f \x01(\x02R\x05score\"\xbe\x02\n" +
 	"\aTimings\x12\x19\n" +
 	"\btotal_ns\x18\x01 \x01(\x04R\atotalNs\x12\x19\n" +
 	"\bembed_ns\x18\x02 \x01(\x04R\aembedNs\x12\x1b\n" +
@@ -1473,7 +1497,9 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"rebuild_ns\x18\t \x01(\x04R\trebuildNs\x12\x15\n" +
 	"\x06gpu_ns\x18\n" +
-	" \x01(\x04R\x05gpuNs\"\xb7\x01\n" +
+	" \x01(\x04R\x05gpuNs\x12\x1d\n" +
+	"\n" +
+	"batch_size\x18\v \x01(\rR\tbatchSize\"\xb7\x01\n" +
 	"\x0eSearchResponse\x12\"\n" +
 	"\x04hits\x18\x01 \x03(\v2\x0e.memory.v1.HitR\x04hits\x12\x1a\n" +
 	"\beligible\x18\x02 \x01(\x04R\beligible\x12\x18\n" +
@@ -1487,7 +1513,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x19\n" +
 	"\bevent_id\x18\x03 \x01(\tR\aeventId\"\x15\n" +
 	"\x13DeleteEventResponse\"\x0e\n" +
-	"\fStatsRequest\"\xc3\x06\n" +
+	"\fStatsRequest\"\x8e\a\n" +
 	"\rStatsResponse\x12\x16\n" +
 	"\x06events\x18\x01 \x01(\x04R\x06events\x12\x16\n" +
 	"\x06chunks\x18\x02 \x01(\x04R\x06chunks\x12\x18\n" +
@@ -1519,7 +1545,9 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"tombstones\x18\x16 \x01(\x04R\n" +
 	"tombstones\x12 \n" +
 	"\vcompactions\x18\x17 \x01(\x04R\vcompactions\x12'\n" +
-	"\x0fdelta_publishes\x18\x18 \x01(\x04R\x0edeltaPublishes\".\n" +
+	"\x0fdelta_publishes\x18\x18 \x01(\x04R\x0edeltaPublishes\x12 \n" +
+	"\vsubmissions\x18\x19 \x01(\x04R\vsubmissions\x12'\n" +
+	"\x0fbatched_queries\x18\x1a \x01(\x04R\x0ebatchedQueries\".\n" +
 	"\rBackupRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\"-\n" +

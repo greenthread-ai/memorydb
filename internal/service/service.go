@@ -369,6 +369,7 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 			EmbedNs: uint64(embedNs), NativeNs: uint64(nativeNs), ScoreNs: uint64(r.Timings.Score),
 			DispatchNs: uint64(r.Timings.Dispatch), SyncNs: uint64(r.Timings.Sync), TopkNs: uint64(r.Timings.TopK),
 			HydrateNs: uint64(r.Timings.Hydrate), RebuildNs: uint64(r.Timings.Rebuild), GpuNs: uint64(r.Timings.GPU),
+			BatchSize: r.Timings.BatchSize,
 		}}
 	for _, h := range r.Hits {
 		out.Hits = append(out.Hits, &pb.Hit{ChunkId: h.ChunkID, EventPk: h.EventPK, EventId: h.EventID,
@@ -423,7 +424,8 @@ func (s *Service) Stats(ctx context.Context, _ *pb.StatsRequest) (resp *pb.Stats
 		SnapshotRebuilds: st.SnapshotRebuilds, Searches: st.Searches, BackendDispatches: st.BackendDispatches,
 		GpuDispatches: st.GPUDispatches, CpuDispatches: st.CPUDispatches, DbBytes: st.DBBytes,
 		AbiVersion: memory.ABIVersion(), DeltaRows: st.DeltaRows, Tombstones: st.Tombstones,
-		Compactions: st.Compactions, DeltaPublishes: st.DeltaPublishes}, nil
+		Compactions: st.Compactions, DeltaPublishes: st.DeltaPublishes,
+		Submissions: st.Submissions, BatchedQueries: st.BatchedQueries}, nil
 }
 
 // Backup writes a snapshot into the configured backup directory. Clients

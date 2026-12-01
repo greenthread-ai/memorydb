@@ -154,7 +154,48 @@ typedef struct mem_reader {
     sqlite3_stmt *hydrate;
 } mem_reader;
 
-/* Lock order: `mu` and `rmu` are never held at the same time. Backend
+/* ------------------------------------------------------------ batching */
+
+/* One search waiting to be scored as part of a batch. Lives on the
+ * searching thread's stack until that thread returns. */
+typedef struct mem_batch_member {
+    const float *q; /* normalized query, dim floats */
+    const mem_row_range *ranges;
+    uint32_t nranges;
+    /* Filled by the batch leader before `done` is set: */
+    const float *scores;   /* this member's row of the batch output */
+    const size_t *offs;    /* union offset of each of this member's ranges */
+    mem_status st;
+    char msg[200];
+    mem_backend_timing bt;
+    uint32_t batch_size;
+    bool done;
+} mem_batch_member;
+
+/* A batch of compatible searches: same pinned snapshot, ranges that share
+ * starts (a member may lack rows that later delta appends added). Owned by
+ * its leader's stack; the leader waits for every member before returning. */
+typedef struct mem_batch {
+    mem_snapshot *snap;
+    mem_batch_member *m[MEM_BATCH_MAX];
+    uint32_t n;
+    mem_row_range uni[1 + MEM_DELTA_MAX_RUNS]; /* union of member ranges */
+    uint32_t nuni;
+    uint32_t remaining; /* members that have not finished top-k */
+} mem_batch;
+
+/* Per backend slot. Up to `lanes` submissions run concurrently; a search
+ * that arrives when all lanes are busy joins (or starts) the pending batch,
+ * which runs as soon as a lane frees. No timer: an idle system never waits. */
+typedef struct mem_batcher {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    uint32_t lanes;
+    uint32_t running;
+    mem_batch *pending;
+} mem_batcher;
+
+/* Lock order: `mu`, `rmu` and the batcher locks are never held together. Backend
  * score() calls and hydration run with no engine lock held. */
 struct mem_db {
     pthread_mutex_t mu; /* writer/engine lock: everything below except the reader pool */
@@ -188,6 +229,12 @@ struct mem_db {
     uint64_t compactions;
     uint64_t delta_publishes;
 
+    uint32_t batch_max;        /* 1 disables batching */
+    mem_batcher batchers[2];   /* per backend slot */
+    uint32_t nbatchers;
+    uint64_t submissions;      /* backend scoring submissions (guarded by mu) */
+    uint64_t batched_queries;  /* queries scored in a submission of >= 2 */
+
     mem_scratch scratch[MEM_SCRATCH_POOL]; /* idle score buffers (guarded by mu) */
     uint32_t nscratch;
 
@@ -216,14 +263,16 @@ mem_status mem_snapshot_tombstone(mem_db *db, const char *ns, const char *conv,
 uint32_t mem_snapshot_ranges(const mem_snapshot *s, const char *ns, const char *conv,
                              mem_row_range *out, uint64_t *rows);
 
-/* Top-k selection over the scored rows of the given ranges (scores[k] is
- * the k-th row counting across ranges), skipping tombstoned rows: best by
- * score desc, chunk id asc. *live receives the non-tombstoned row count. */
+/* Top-k selection over the scored rows of the given ranges, skipping
+ * tombstoned rows: best by score desc, chunk id asc. Row i of range r is at
+ * scores[offs[r] + (i - lo)], or, if offs is NULL, at the cumulative
+ * position across ranges. *live receives the non-tombstoned row count. */
 typedef struct mem_topk_item {
     float score;
     int64_t chunk_id;
 } mem_topk_item;
 uint32_t mem_topk(const mem_snapshot *s, const float *scores, const mem_row_range *ranges,
-                  uint32_t nranges, uint32_t k, mem_topk_item *out, uint64_t *live);
+                  uint32_t nranges, const size_t *offs, uint32_t k, mem_topk_item *out,
+                  uint64_t *live);
 
 #endif

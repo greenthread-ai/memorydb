@@ -25,6 +25,7 @@ type Config struct {
 	GRPCAddr       string
 	MaxNativeBytes uint64
 	AutoGPUMinRows uint64
+	BatchMax       uint32
 	LogLevel       slog.Level
 	BackupDir      string
 
@@ -120,6 +121,11 @@ func LoadFrom(get Getenv) (*Config, error) {
 		errs = append(errs, "MEMORY_MAX_NATIVE_BYTES: must be > 0")
 	}
 	c.AutoGPUMinRows = u64("MEMORY_AUTO_GPU_MIN_ROWS", 0)
+	if bm := u64("MEMORY_BATCH_MAX", 0); bm > 16 {
+		errs = append(errs, "MEMORY_BATCH_MAX: must be 0 (default 16) .. 16; 1 disables batching")
+	} else {
+		c.BatchMax = uint32(bm)
+	}
 	switch lv := strings.ToLower(str("MEMORY_LOG_LEVEL", "info")); lv {
 	case "debug":
 		c.LogLevel = slog.LevelDebug
