@@ -65,7 +65,7 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
   - request IDs, timeouts, and retries that rely on idempotent replay (identical retry → same IDs);
   - type hints and docstrings.
 - [x] `sdk/python/tests` (stdlib `unittest`) run against a real `memoryd` started by the test harness. `make sdk-test` passes and fails clearly if `python3` is missing.
-- [ ] `examples/agents/` demo, runnable with one documented command:
+- [x] `examples/agents/` demo, runnable with one documented command:
   - N agent processes share one `memoryd`, each with a private namespace and a shared team namespace;
   - agent A remembers, a separate agent B recalls it;
   - after restarting the agents, memory persists;
@@ -137,11 +137,13 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - `memorydb.testing.start_memoryd`/`memoryd()` start a real server on ephemeral loopback ports (reuse it for the demo and `bench/agents`).
   - `make sdk-test`: 11 tests pass with ResourceWarning as an error; it fails clearly without python3 ≥ 3.10.
 - **Still open:** the Phase 2 throughput criterion needs the user's decision (accept the bandwidth ceiling / re-scope to a cache-resident size / allow an FP16 experiment).
-- **Next step:** `examples/agents`.
-  - `examples/agents/run.sh` (or `make demo-agents`) starts `memoryd` on a temp DB and spawns N agent processes (`python3 agent.py --role writer|reader --ns private-i --team team`).
-  - Writers remember private facts plus team facts with deterministic vectors (hash text → 4–8-d vector, or precomputed).
-  - A separate reader process recalls team facts written by others.
-  - Restart the agents (not the server) and recall again for persistence, then restart the server too.
-  - Check no private namespace leaks. Print PASS/FAIL and exit non-zero on failure.
-  - Then `bench/agents`.
-
+- **Demo done (1fb1432):** `examples/agents/{agent.py,demo.py}`, run with `make demo-agents [AGENTS=8 DEMO_BACKEND=auto]`.
+  - Each agent is a separate process: concurrent writers, then cross-agent readers with isolation checks, then fresh-process verification, then a `memoryd` SIGTERM restart and verification again. It prints PASS/FAIL.
+  - Passes with 4, 16 and 32 agents on cpu and 8 on metal. A verify agent against an empty server fails, so the check is real.
+  - Uses a deterministic hashed bag-of-words embedding, 512-d with 4 signed features per word. 64-d with 2 features caused agent-name hash collisions at 16 agents.
+- **Next step: `bench/agents`** (`make bench-agents`), probably Python on top of the SDK, reusing `memorydb.testing.start_memoryd`.
+  - Preload a 4K / 64K / 256K × 384 corpus. Fastest is to reuse `bench/data/n*-d384-ns1` SQLite files by copying the DB and starting `memoryd` on the copy with `MEMORY_EMBED_DIM` unset (the profile is stored).
+  - Run 1/4/8/16 agent processes with an 80/20 recall/remember mix using cached vectors from the matrix generator. Python can't import Go's generator, so use random normal vectors; content doesn't matter for latency.
+  - Cross-process write-to-recall: agent A remembers, agent B polls recall until the hit appears, timestamped against a shared monotonic clock (`time.monotonic` is system-wide on macOS), or measured in a single coordinator.
+  - Report p50/p95/p99, throughput and errors per backend (cpu/metal/auto) as JSON plus markdown in `bench/results/<run-id>-agents/`.
+  - Fix `/readyz` cost first (`mem_stats` count(*)), or don't poll it in the benchmark.
