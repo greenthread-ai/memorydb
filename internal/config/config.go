@@ -26,6 +26,8 @@ type Config struct {
 	MaxNativeBytes uint64
 	AutoGPUMinRows uint64
 	BatchMax       uint32
+	MCP            bool
+	MCPTeam        string
 	LogLevel       slog.Level
 	BackupDir      string
 
@@ -139,6 +141,18 @@ func LoadFrom(get Getenv) (*Config, error) {
 		errs = append(errs, "MEMORY_LOG_LEVEL: want debug|info|warn|error")
 	}
 	c.BackupDir = str("MEMORY_BACKUP_DIR", "")
+	switch strings.ToLower(str("MEMORY_MCP", "on")) {
+	case "on", "true", "1":
+		c.MCP = true
+	case "off", "false", "0":
+		c.MCP = false
+	default:
+		errs = append(errs, "MEMORY_MCP: want on|off")
+	}
+	c.MCPTeam = str("MEMORY_MCP_TEAM", "team")
+	if len(c.MCPTeam) > memory.MaxIDBytes {
+		errs = append(errs, "MEMORY_MCP_TEAM: too long")
+	}
 	c.MaxBodyBytes = int64(u64("MEMORY_MAX_BODY_BYTES", DefaultMaxBodyBytes))
 	c.RequestTimeout = dur("MEMORY_REQUEST_TIMEOUT", DefaultRequestTimeout)
 	c.MaxInFlight = posInt("MEMORY_MAX_INFLIGHT", DefaultMaxInFlight)

@@ -22,6 +22,9 @@ import (
 type Options struct {
 	MaxBodyBytes   int64
 	RequestTimeout time.Duration
+	// MCP, if set, is served at /mcp and /mcp/{agent} (Model Context Protocol,
+	// streamable HTTP). Built by internal/mcpapi on the same service.
+	MCP http.Handler
 }
 
 type api struct {
@@ -49,6 +52,10 @@ func New(s *service.Service, o Options) http.Handler {
 	v1.HandleFunc("/events/{id}", a.deleteEvent).Methods(http.MethodDelete)
 	v1.HandleFunc("/search", a.search).Methods(http.MethodPost)
 	v1.HandleFunc("/stats", a.stats).Methods(http.MethodGet)
+	if o.MCP != nil {
+		r.PathPrefix("/mcp").Handler(http.TimeoutHandler(o.MCP, o.RequestTimeout,
+			`{"error":{"code":"DEADLINE_EXCEEDED","message":"request timeout"}}`))
+	}
 	r.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, &service.Error{Kind: service.KindNotFound, Msg: "no such route"})
 	})

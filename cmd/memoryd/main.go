@@ -25,6 +25,7 @@ import (
 	"github.com/nickglynn/memorydb/internal/embed"
 	"github.com/nickglynn/memorydb/internal/httpapi"
 	"github.com/nickglynn/memorydb/internal/lockfile"
+	"github.com/nickglynn/memorydb/internal/mcpapi"
 	"github.com/nickglynn/memorydb/internal/service"
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
@@ -75,6 +76,13 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 	svc := service.New(db, service.Options{Embedder: emb, Logger: log, MaxInFlight: cfg.MaxInFlight,
 		MaxQueue: cfg.MaxQueue, BackupDir: cfg.BackupDir})
 
+	httpOpts := httpapi.Options{MaxBodyBytes: cfg.MaxBodyBytes, RequestTimeout: cfg.RequestTimeout}
+	if cfg.MCP {
+		httpOpts.MCP = mcpapi.Handler(svc, mcpapi.Options{Team: cfg.MCPTeam, MaxBodyBytes: cfg.MaxBodyBytes, Logger: log})
+		if emb == nil {
+			log.Warn("MCP endpoint enabled without an embedding provider; remember/recall will fail until MEMORY_EMBED_PROVIDER is set")
+		}
+	}
 	hl, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("http listen: %w", err)
@@ -85,7 +93,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 		return fmt.Errorf("grpc listen: %w", err)
 	}
 	httpSrv := &http.Server{
-		Handler:           httpapi.New(svc, httpapi.Options{MaxBodyBytes: cfg.MaxBodyBytes, RequestTimeout: cfg.RequestTimeout}),
+		Handler:           httpapi.New(svc, httpOpts),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       cfg.RequestTimeout,
 		WriteTimeout:      cfg.RequestTimeout + 5*time.Second,
@@ -118,7 +126,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 			errc <- fmt.Errorf("grpc: %w", err)
 		}
 	}()
-	log.Info("listening", "http", hl.Addr().String(), "grpc", gl.Addr().String())
+	log.Info("listening", "http", hl.Addr().String(), "grpc", gl.Addr().String(), "mcp", cfg.MCP)
 	if ready != nil {
 		ready <- Listening{HTTP: hl.Addr().String(), GRPC: gl.Addr().String()}
 	}

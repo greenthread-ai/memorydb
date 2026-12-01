@@ -62,7 +62,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 3u /* 3: batched scoring (batch_max, submissions, batched_queries) */
+#define MEM_ABI_VERSION 4u /* 4: mem_namespace_stats */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -264,6 +264,11 @@ mem_status mem_delete(mem_db *db, const char *namespace_, const char *event_id,
                       mem_error *err);
 
 mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err);
+
+/* Per-namespace counts: events, and chunks with a stored vector. O(rows in
+ * the namespace) via SQLite indexes. A namespace with no events gives 0/0. */
+mem_status mem_namespace_stats(mem_db *db, const char *namespace_, uint64_t *events,
+                               uint64_t *vectors, mem_error *err);
 
 /* Cheap readiness probe (O(1)): storage answers a query and the backend
  * is initialized. Unlike mem_stats it does not count rows. */

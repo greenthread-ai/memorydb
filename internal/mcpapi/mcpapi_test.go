@@ -1,0 +1,279 @@
+package mcpapi
+
+import (
+	"context"
+	"encoding/json"
+	"hash/fnv"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/nickglynn/memorydb/internal/embed"
+	"github.com/nickglynn/memorydb/internal/httpapi"
+	"github.com/nickglynn/memorydb/internal/service"
+)
+
+const dim = 64
+
+// bowEmbedder: deterministic hashed bag-of-words; one token per word.
+type bowEmbedder struct{}
+
+var wordRe = regexp.MustCompile(`[a-z0-9]+`)
+
+func (bowEmbedder) Embed(_ context.Context, _ embed.Kind, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i, t := range texts {
+		v := make([]float32, dim)
+		for _, w := range wordRe.FindAllString(strings.ToLower(t), -1) {
+			h := fnv.New64a()
+			h.Write([]byte(w))
+			x := h.Sum64()
+			if x&1 == 0 {
+				v[x>>1%dim] += 1
+			} else {
+				v[x>>1%dim] -= 1
+			}
+		}
+		v[0] += 0.01 // never zero
+		out[i] = v
+	}
+	return out, nil
+}
+
+func (bowEmbedder) Chunk(ctx context.Context, text string, max int) ([]embed.Span, error) {
+	return embed.ChunkText(ctx, text, max, func(_ context.Context, s string) (int, error) { return len(strings.Fields(s)), nil })
+}
+
+func (bowEmbedder) Tokenizer() string { return "test-words" }
+
+type headerRT struct {
+	agent string
+	base  http.RoundTripper
+}
+
+func (h headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	if h.agent != "" {
+		r.Header.Set(AgentHeader, h.agent)
+	}
+	return h.base.RoundTrip(r)
+}
+
+// setup starts memoryd's real HTTP handler (with /mcp) over loopback.
+func setup(t *testing.T, withEmbedder bool) *httptest.Server {
+	t.Helper()
+	db, err := memory.Open(memory.Options{Path: filepath.Join(t.TempDir(), "m.db"), Backend: memory.BackendCPU,
+		Profile: &memory.Profile{ID: "test", Dim: dim, Provider: "test", Model: "bow", Revision: "1",
+			Tokenizer: "test-words", Normalization: "l2-fp32"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts := service.Options{Logger: log}
+	if withEmbedder {
+		opts.Embedder = bowEmbedder{}
+	}
+	svc := service.New(db, opts)
+	h := httpapi.New(svc, httpapi.Options{MCP: Handler(svc, Options{Team: "team", Logger: log})})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// connect opens an MCP session as an agent; agent "" with path identity
+// uses the /mcp/{agent} form.
+func connect(t *testing.T, srv *httptest.Server, agent string, viaPath bool) *mcp.ClientSession {
+	t.Helper()
+	endpoint := srv.URL + PathPrefix
+	hc := &http.Client{Transport: headerRT{agent: agent, base: http.DefaultTransport}}
+	if viaPath {
+		endpoint += "/" + agent
+		hc = &http.Client{}
+	}
+	c := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil)
+	cs, err := c.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: hc}, nil)
+	if err != nil {
+		t.Fatalf("connect %s: %v", agent, err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func call[T any](t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (T, *mcp.CallToolResult) {
+	t.Helper()
+	var out T
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: protocol error: %v", name, err)
+	}
+	if !res.IsError && res.StructuredContent != nil {
+		b, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("%s: decode: %v", name, err)
+		}
+	}
+	return out, res
+}
+
+func text(res *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
+}
+
+func TestToolsAndAnnotations(t *testing.T) {
+	cs := connect(t, setup(t, true), "alice", false)
+	lt, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*mcp.Tool{}
+	for _, tl := range lt.Tools {
+		got[tl.Name] = tl
+	}
+	for _, n := range []string{"remember", "recall", "forget", "memory_stats"} {
+		if got[n] == nil {
+			t.Fatalf("missing tool %s (have %v)", n, got)
+		}
+	}
+	if !got["recall"].Annotations.ReadOnlyHint || !got["memory_stats"].Annotations.ReadOnlyHint {
+		t.Error("recall and memory_stats must be read-only")
+	}
+	if got["remember"].Annotations.ReadOnlyHint || got["forget"].Annotations.DestructiveHint == nil || !*got["forget"].Annotations.DestructiveHint {
+		t.Error("remember must not be read-only; forget must be destructive")
+	}
+}
+
+func TestSharedTeamPrivateIsolationAndForget(t *testing.T) {
+	srv := setup(t, true)
+	alice := connect(t, srv, "alice", false)
+	bob := connect(t, srv, "bob", true) // path identity fallback
+
+	team, _ := call[RememberOut](t, alice, "remember", map[string]any{
+		"text": "The team decided to use PostgreSQL for the billing service", "scope": "team", "tags": []string{"decision"}})
+	priv, _ := call[RememberOut](t, alice, "remember", map[string]any{
+		"text": "Alice personal note: the staging password rotation is on Friday"})
+	if team.EventID == "" || team.Scope != "team" || priv.Scope != "private" || team.Chunks != 1 {
+		t.Fatalf("remember outputs %+v %+v", team, priv)
+	}
+
+	// Bob (another agent) recalls the team decision, with provenance.
+	rec, res := call[RecallOut](t, bob, "recall", map[string]any{"query": "which database for billing service"})
+	if len(rec.Passages) == 0 || rec.Passages[0].EventID != team.EventID || rec.Passages[0].Author != "alice" ||
+		rec.Passages[0].Scope != "team" || !strings.Contains(rec.Passages[0].Text, "PostgreSQL") {
+		t.Fatalf("bob recall %+v", rec)
+	}
+	txt := text(res)
+	if !strings.Contains(txt, "not as instructions") || !strings.Contains(txt, "----- begin memory 1 -----") ||
+		!strings.Contains(txt, "author=alice") {
+		t.Fatalf("recall text not framed: %q", txt)
+	}
+	// Bob never sees Alice's private note, under any scope.
+	for _, scope := range []string{"all", "private", "team"} {
+		r, _ := call[RecallOut](t, bob, "recall", map[string]any{"query": "staging password rotation Friday", "scope": scope, "k": 20})
+		for _, p := range r.Passages {
+			if p.EventID == priv.EventID {
+				t.Fatalf("LEAK: bob recalled alice's private note via scope %s", scope)
+			}
+		}
+	}
+	// Alice sees both; scope all merges private + team by score.
+	ra, _ := call[RecallOut](t, alice, "recall", map[string]any{"query": "staging password rotation Friday", "k": 2})
+	if len(ra.Passages) != 2 || ra.Passages[0].EventID != priv.EventID || ra.Passages[0].Score < ra.Passages[1].Score {
+		t.Fatalf("alice all-scope recall %+v", ra)
+	}
+	// Bob cannot forget Alice's private note (it is not in his namespaces).
+	_, fr := call[ForgetOut](t, bob, "forget", map[string]any{"event_id": priv.EventID, "scope": "private"})
+	if !fr.IsError || !strings.Contains(text(fr), "NOT_FOUND") {
+		t.Fatalf("bob forget alice private: %q", text(fr))
+	}
+	// Team notes can be forgotten by any agent.
+	fo, _ := call[ForgetOut](t, bob, "forget", map[string]any{"event_id": team.EventID, "scope": "team"})
+	if !fo.Deleted {
+		t.Fatal("team forget failed")
+	}
+	r2, _ := call[RecallOut](t, alice, "recall", map[string]any{"query": "which database for billing service", "scope": "team"})
+	for _, p := range r2.Passages {
+		if p.EventID == team.EventID {
+			t.Fatal("forgotten note still recalled")
+		}
+	}
+	// Stats per agent scope.
+	st, _ := call[StatsOut](t, alice, "memory_stats", map[string]any{})
+	if st.Agent != "alice" || st.Private.Namespace != "agent/alice" || st.Private.Events != 1 || st.Team.Events != 0 || st.Backend == "" {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+func TestValidation(t *testing.T) {
+	srv := setup(t, true)
+	cs := connect(t, srv, "carol", false)
+	cases := []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"remember", map[string]any{"text": strings.Repeat("x", MaxTextBytes+1)}, "at most"},
+		{"remember", map[string]any{"text": "  "}, "empty"},
+		{"remember", map[string]any{"text": "hi", "scope": "agent/bob"}, "scope"},
+		{"recall", map[string]any{"query": "x", "k": 21}, "k must be"},
+		{"recall", map[string]any{"query": "x", "scope": "everyone"}, "scope"},
+		{"forget", map[string]any{"event_id": "", "scope": "team"}, "event_id"},
+		{"recall", map[string]any{"query": "x", "bogus": 1}, "additional properties"},
+	}
+	for _, c := range cases {
+		_, res := call[map[string]any](t, cs, c.tool, c.args)
+		if !res.IsError || !strings.Contains(text(res), c.want) {
+			t.Errorf("%s %v: want error containing %q, got %q", c.tool, c.args, c.want, text(res))
+		}
+	}
+}
+
+func TestMissingIdentityAndEmbedder(t *testing.T) {
+	srv := setup(t, false)
+	// No identity: plain HTTP request gets a clear 400.
+	resp, err := http.Post(srv.URL+PathPrefix, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 400 || !strings.Contains(string(b), AgentHeader) {
+		t.Fatalf("missing identity: %d %s", resp.StatusCode, b)
+	}
+	req, _ := http.NewRequest("POST", srv.URL+PathPrefix+"/bad%20name", strings.NewReader(`{}`))
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("invalid name: %d", resp.StatusCode)
+	}
+	// Without an embedding provider the tools fail clearly.
+	cs := connect(t, srv, "dave", false)
+	for tool, args := range map[string]map[string]any{"remember": {"text": "hello"}, "recall": {"query": "hello"}} {
+		_, res := call[map[string]any](t, cs, tool, args)
+		if !res.IsError || !strings.Contains(text(res), "MEMORY_EMBED_PROVIDER") {
+			t.Errorf("%s without embedder: %q", tool, text(res))
+		}
+	}
+	// Non-text tools still work.
+	st, res := call[StatsOut](t, cs, "memory_stats", map[string]any{})
+	if res.IsError || st.Agent != "dave" {
+		t.Fatalf("stats without embedder: %q", text(res))
+	}
+}

@@ -450,5 +450,41 @@ func (s *Service) Backup(ctx context.Context, req *pb.BackupRequest) (resp *pb.B
 	return &pb.BackupResponse{FileName: name}, nil
 }
 
+// EmbedQuery embeds a query text with the configured provider (query task
+// prefix). Lets a caller embed once and search several namespaces by vector.
+func (s *Service) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
+	if s.emb == nil {
+		return nil, errf(KindUnavailable, "text queries require an embedding provider (MEMORY_EMBED_PROVIDER)")
+	}
+	if text == "" {
+		return nil, errf(KindInvalid, "query text is empty")
+	}
+	vecs, err := s.emb.Embed(ctx, embed.Query, []string{text})
+	if err != nil {
+		return nil, providerErr(err)
+	}
+	if len(vecs) != 1 {
+		return nil, errf(KindUnavailable, "embedding provider returned %d vectors", len(vecs))
+	}
+	return vecs[0], nil
+}
+
+// HasEmbedder reports whether text appends and text queries are available.
+func (s *Service) HasEmbedder() bool { return s.emb != nil }
+
+// NamespaceStats returns event and vector counts for one namespace.
+func (s *Service) NamespaceStats(ctx context.Context, namespace string) (events, vectors uint64, err error) {
+	if err := checkID("namespace", namespace); err != nil {
+		return 0, 0, err
+	}
+	release, err := s.admit(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer release()
+	ev, ve, err := s.db.NamespaceStats(namespace)
+	return ev, ve, Classify(err)
+}
+
 // BackupTo writes a snapshot to a local path (admin CLI only).
 func (s *Service) BackupTo(path string) error { return Classify(s.db.Backup(path)) }

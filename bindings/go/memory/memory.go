@@ -616,6 +616,27 @@ func (d *DB) Stats() (*Stats, error) {
 	}, nil
 }
 
+// NamespaceStats returns the number of events and stored vectors in one namespace.
+func (d *DB) NamespaceStats(namespace string) (events, vectors uint64, err error) {
+	if err := checkStrings("namespace", namespace); err != nil {
+		return 0, 0, err
+	}
+	var a cArena
+	defer a.free()
+	ns := a.str(namespace)
+	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
+	var ev, ve C.uint64_t
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.p == nil {
+		return 0, 0, ErrClosed
+	}
+	if err := nativeErr(C.mem_namespace_stats(d.p, ns, &ev, &ve, cerr), cerr); err != nil {
+		return 0, 0, err
+	}
+	return uint64(ev), uint64(ve), nil
+}
+
 // Ready is a cheap readiness probe (storage answers, backend initialized).
 func (d *DB) Ready() error {
 	var a cArena

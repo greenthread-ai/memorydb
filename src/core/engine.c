@@ -1298,6 +1298,36 @@ mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err) {
     return st;
 }
 
+mem_status mem_namespace_stats(mem_db *db, const char *namespace_, uint64_t *events,
+                               uint64_t *vectors, mem_error *err) {
+    if (db == NULL || events == NULL || vectors == NULL ||
+        !mem_id_valid(namespace_, MEM_MAX_ID_BYTES)) {
+        return mem_fail(err, MEM_ERR_INVALID, "db, namespace and outputs are required");
+    }
+    pthread_mutex_lock(&db->mu);
+    sqlite3_stmt *q = NULL;
+    mem_status st = MEM_OK;
+    int rc = sqlite3_prepare_v2(
+        db->sql,
+        "SELECT (SELECT count(*) FROM events WHERE namespace = ?1), "
+        "(SELECT count(*) FROM events e JOIN chunks c ON c.event_pk = e.pk "
+        "JOIN embeddings m ON m.chunk_id = c.id WHERE e.namespace = ?1)",
+        -1, &q, NULL);
+    if (rc == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, namespace_, -1, SQLITE_STATIC);
+        rc = sqlite3_step(q);
+    }
+    if (rc == SQLITE_ROW) {
+        *events = (uint64_t)sqlite3_column_int64(q, 0);
+        *vectors = (uint64_t)sqlite3_column_int64(q, 1);
+    } else {
+        st = mem_fail(err, MEM_ERR_IO, "namespace stats: %s", sqlite3_errmsg(db->sql));
+    }
+    sqlite3_finalize(q);
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
 mem_status mem_ready(mem_db *db, mem_error *err) {
     if (db == NULL) {
         return mem_fail(err, MEM_ERR_INVALID, "db is required");
