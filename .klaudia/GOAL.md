@@ -89,15 +89,15 @@ Then re-benchmark on the M2, including an opt-in large synthetic tier to give Me
 - [x] The README documents the Python SDK, the demo, `bench-agents` and `bench-large`.
 
 ### Phase 5 — Batched scoring (the single optimisation cycle)
-- [ ] Concurrent searches that pin the same snapshot generation with compatible row ranges are **coalesced** into one backend submission. Ranges are compatible when they have the same starts and differ only in how far delta runs have grown.
+- [x] Concurrent searches that pin the same snapshot generation with compatible row ranges are **coalesced** into one backend submission. Ranges are compatible when they have the same starts and differ only in how far delta runs have grown.
   - The submission reads the matrix once for up to 16 queries.
   - CPU: blocked scoring that streams each row block once and reuses it from cache for every query in the batch.
   - Metal: one dispatch that computes all queries per row.
-- [ ] Batching never waits for a timer and adds no latency when idle. A query batches only when all scoring lanes are busy; otherwise it runs immediately.
+- [x] Batching never waits for a timer and adds no latency when idle. A query batches only when all scoring lanes are busy; otherwise it runs immediately.
   - Lanes: CPU 2, Metal 1. Each query keeps its own filter, top-k and tombstone handling.
   - `mem_open_options.batch_max` (default 16; 1 disables) allows an A/B comparison within one build.
-- [ ] Results are identical to unbatched scoring: per-query top-k equals the scalar reference (tie-aware, score error ≤ 1e-4) under concurrent load on cpu, metal and auto. `make test`, `sanitize`, `tsan` and `test-metal` pass.
-- [ ] Stats report the number of backend submissions and the number of queries that shared one. GPU and CPU dispatch counters keep counting queries, so existing gate checks stay valid.
+- [x] Results are identical to unbatched scoring: per-query top-k equals the scalar reference (tie-aware, score error ≤ 1e-4) under concurrent load on cpu, metal and auto. `make test`, `sanitize`, `tsan` and `test-metal` pass.
+- [x] Stats report the number of backend submissions and the number of queries that shared one. GPU and CPU dispatch counters keep counting queries, so existing gate checks stay valid.
 - [ ] Measured with the same harnesses and datasets as Phase 4 (`make bench` concurrency section, `bench-agents`, `bench-large`), with batching on vs off in the same build.
   - The Phase 2 criterion (≥ 2.5× 4-client CPU throughput at 64K×384) is re-evaluated against these numbers.
   - `docs/decision.md` is regenerated with the unchanged gates.
@@ -191,4 +191,24 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 - **Only open item: the Phase 2 throughput criterion** (≥ 2.5× 4-client CPU throughput at 64K×384; measured 1.83–2.09×). The cause is the memory-bandwidth ceiling, not the engine: cache-resident 4K reaches 2.5–3.1×, and 4 threads stream ~97 GB/s of the M2's ~100 GB/s.
   - This needs the user's decision: accept it as a hardware finding (criterion stays unmet, documented), re-scope it to a cache-resident corpus, or allow an FP16 experiment (out of current scope).
   - The goal can't be marked complete until then.
-- **Next step:** get the user's decision on the Phase 2 criterion. If FP16 or batched scoring is chosen, that becomes the single optimization cycle (the batched-GPU cycle is already recommended by the report).
+- **Phase 5 in progress:**
+  - **019d13a, batching engine:**
+    - `score_batch` in all backends; a batcher per backend slot (lanes: CPU 2, Metal 1).
+    - Union of compatible ranges, per-member top-k via offsets.
+    - `batch_max` option and `MEMORY_BATCH_MAX`; stats `submissions` / `batched_queries`; `timings.batch_size`; ABI v3.
+  - **18315f2, kernels and tooling:**
+    - Register-tiled CPU kernels (4r×1q solo, 4r×4q and 4r×2q batched) with one canonical accumulation order, so batched scores are **bitwise identical** to unbatched (asserted in `test_concurrency` for cpu, cpu-ref and metal).
+    - A batching on/off A/B in the bench/matrix concurrency section; `bench/batchprobe`.
+  - All suites pass, including ASan/UBSan, TSan, test-metal and sdk-test.
+- **Measurements so far are unreliable:** a VM (`com.apple.Virtualization.VirtualMachine`, ~120% CPU) is running, and identical configurations differ by ±25%. With that caveat, at 64K×384 with the new kernels (`bench/batchprobe`):
+  - Single client: ~445–490 qps (was ~346 with the old kernel).
+  - 4 clients, batching off: 760–875 qps.
+  - 4 clients, batching on: ~1026 qps (≈2.3×).
+  - 8 clients, batching on: ~1257 qps.
+  - Metal at 4K×384: 4 clients go from 1.07× to 1.87× scaling and p95 halves (`build/p5-ab`, before the tiled kernels).
+  - Lane count is still undecided (CPU 1 lane is clearly worse; 2 vs 4 is within noise).
+- **Next step:** a quiet machine. Ask the user to stop the VM (and Docker if possible). Then:
+  1. Settle the CPU lane count with `bench/batchprobe` at 3 repeats of 1, 2 and 4 lanes (`make clean; make build/release/libmemory.a OPT_release="-O2 -g -DNDEBUG -DMEM_CPU_LANES=Nu"`).
+  2. Run the formal A/B: `make bench` (the concurrency section includes batching off as the control), `make bench-agents`, `make bench-large`.
+  3. Re-evaluate the Phase 2 criterion on those numbers (unchanged: ≥ 2.5× at 64K×384, 4 clients).
+  4. Run `make report`.
