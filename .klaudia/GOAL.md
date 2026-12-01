@@ -97,7 +97,7 @@ scripts/embed-server.sh start && make demo-mcp
   - Project servers need approval; a headless run starts them only with `--allow-host-changes`, which records `~/.klaudia/mcp-approvals.json`.
   - Tools appear as `mcp__<server>__<tool>`. `readOnlyHint` is honoured, which matters for read-only sub-agents.
 - **go-sdk server API:** `mcp.NewServer`, `mcp.AddTool` (typed input/output), `mcp.NewStreamableHTTPHandler(getServer func(*http.Request) *mcp.Server, opts)`. `getServer` sees each request, so identity → per-agent server binding happens there.
-- **Phase 1 done (7cb6c78):** `internal/mcpapi`, mounted by `cmd/memoryd` through `httpapi.Options.MCP` at `/mcp` and `/mcp/{agent}`.
+- **Phase 1 done (c28cc97):** `internal/mcpapi`, mounted by `cmd/memoryd` through `httpapi.Options.MCP` at `/mcp` and `/mcp/{agent}`.
   - Stateless streamable HTTP with JSON responses, so there are no long-lived streams under memoryd's write timeout.
   - Author recorded in the event `role` (hits carry role, not metadata). Tags and source go to `metadata_json`.
   - New native `mem_namespace_stats` (ABI v4).
