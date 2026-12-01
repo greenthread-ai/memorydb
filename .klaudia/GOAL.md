@@ -160,7 +160,7 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - V0.1 measurements section in `docs/decision.md` (`bench/report/v01.go`): write-to-searchable vs V0 baseline d3dd439, concurrency, sustained, agents, large tier. The batched-GPU recommendation stays **Pending** until agents, large-tier and V0.1 concurrency evidence all exist.
   - README updated (SDK, demo, targets, layout, V0.1 behaviour).
 - **Still open:** the Phase 2 throughput criterion. It needs the user's decision (accept the memory-bandwidth ceiling / re-scope / FP16 experiment).
-- **Phase 4 done (9b5b4b5):** clean-machine Verify block PASS (`build/verify-v01.log`, 1 h 14 m). Chrome, Slack, Teams and the VM were closed; ~8 GiB available; 5.2 GB stale swap.
+- **Phase 4 done (d6f727f):** clean-machine Verify block PASS (`build/verify-v01.log`, 1 h 14 m). Chrome, Slack, Teams and the VM were closed; ~8 GiB available; 5.2 GB stale swap.
   - **Write to searchable at 256K×384:** 0.26–0.28 ms ack; 7.99 ms cpu / 5.57 ms metal including a verifying full scan, vs V0's 1.6–2.0 s. That's the formal `make bench` record for the Phase 1 criterion.
   - **Sustained, 4 clients, 256K:**
 
