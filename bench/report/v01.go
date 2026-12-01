@@ -246,7 +246,7 @@ func recommendation(cur *v01Matrix, ag *agentsRun, haveAg bool, lg *v01Matrix, h
 		missing = append(missing, "large tier (make bench-large)")
 	}
 	// c) Native concurrency: does Metal saturate while queries queue?
-	concSeen := false
+	concSeen, concFlat := false, false
 	for _, c := range cur.Concurrency {
 		if c.Backend == "metal" && len(c.Levels) > 0 {
 			last := c.Levels[len(c.Levels)-1]
@@ -255,10 +255,13 @@ func recommendation(cur *v01Matrix, ag *agentsRun, haveAg bool, lg *v01Matrix, h
 				evidence = append(evidence, fmt.Sprintf("Metal at %s scales only %.2fx from 1 to %d concurrent clients: concurrent queries each pay a full matrix read",
 					c.Dataset, last.Scaling, last.Clients))
 				if last.Scaling < 2 {
-					signals++
+					concFlat = true // one signal for the concurrency source, however many datasets
 				}
 			}
 		}
+	}
+	if concFlat {
+		signals++
 	}
 	if concSeen {
 		sources++
@@ -276,6 +279,7 @@ func recommendation(cur *v01Matrix, ag *agentsRun, haveAg bool, lg *v01Matrix, h
 		fmt.Fprintf(&b, "\n**Pending:** %d of 3 evidence sources measured; missing: %s.\n", sources, strings.Join(missing, ", "))
 		return b.String()
 	}
+	fmt.Fprintf(&b, "\nSignals: %d of 3 (agents: Metal >= 1.2x CPU throughput; large tier: Metal >= 1.8x per query; concurrency: Metal scales < 2x with clients).\n", signals)
 	if signals >= 2 {
 		b.WriteString("\n**Recommended.** Concurrent agents already produce natural batches. Scoring Q queued queries in one Metal dispatch reads the matrix once for all Q (a matrix-matrix product), which addresses both the fixed per-query command-buffer cost and the shared memory-bandwidth ceiling that caps concurrent throughput. Measure it against the same matrix, agent and large-tier runs. CPU blocked scoring is the matching control.\n")
 	} else {

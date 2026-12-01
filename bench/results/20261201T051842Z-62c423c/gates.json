@@ -1,0 +1,131 @@
+{
+  "generated_utc": "2026-12-01T06:33:15Z",
+  "bench_run": "20261201T051842Z-62c423c",
+  "real_run": "20261201T063047Z-62c423c",
+  "code_sha": "62c423c",
+  "verified_targets": [
+    "verify",
+    "sanitize",
+    "tsan"
+  ],
+  "checks": [
+    {
+      "gate": "correctness",
+      "name": "automated tests pass (make verify: C core/parity/Metal, Go, smoke)",
+      "pass": true,
+      "detail": "verified in this invocation: [verify sanitize tsan]"
+    },
+    {
+      "gate": "correctness",
+      "name": "no sanitizer errors (ASan/UBSan, TSan)",
+      "pass": true,
+      "detail": "make sanitize=true, make tsan=true"
+    },
+    {
+      "gate": "correctness",
+      "name": "durability: raw bytes/results survive restart, delete, interrupted transaction",
+      "pass": true,
+      "detail": "tests/c/test_core.c delete_and_restart, interrupted_transaction (fork + crash before commit), publish_failure_never_stale run under make verify"
+    },
+    {
+      "gate": "correctness",
+      "name": "zero namespace leakage",
+      "pass": true,
+      "detail": "bench parity cross-namespace hits 0 over 36 pairs; real-mode cross-namespace hits 0"
+    },
+    {
+      "gate": "correctness",
+      "name": "backend parity vs scalar reference",
+      "pass": true,
+      "detail": "bench mismatches 0 (tie-aware, |score diff| \u003c= 1e-4), real-mode mismatches 0"
+    },
+    {
+      "gate": "correctness",
+      "name": "Metal dispatch verified (native counters + hardware check)",
+      "pass": true,
+      "detail": "108 metal runs: GPU dispatches == measured queries and 0 CPU dispatches in each; tests/c/test_metal.c hardware check under make verify"
+    },
+    {
+      "gate": "correctness",
+      "name": "benchmark error count is zero",
+      "pass": true,
+      "detail": "total errors 0"
+    },
+    {
+      "gate": "practical",
+      "name": "4K-vector p95 warm native search \u003c= 10 ms",
+      "pass": true,
+      "detail": "worst 4K batch-1 native p95 across 12 cases: 0.424 ms"
+    },
+    {
+      "gate": "practical",
+      "name": "auto: no regression \u003e 20% vs optimized CPU when it chooses CPU",
+      "pass": true,
+      "detail": "8 cases where auto ran entirely on CPU; worst auto/cpu native p95 change +11.0%"
+    },
+    {
+      "gate": "practical",
+      "name": "64K+ dataset: Metal \u003e= 2x faster in p95 native search at one realistic workload (reproduced)",
+      "pass": false,
+      "detail": "best valid case n262144-d768-ns1 batch 1 at 1.93x. All 64K+ cases: n1048576-d384-ns1 b1 native 1.92x (p95 from 200 samples/run); n1048576-d384-ns10 b1 native 1.39x (p95 from 200 samples/run); n262144-d384-ns1 b1 native 1.53x (p95 from 200 samples/run); n262144-d768-ns1 b1 native 1.93x (p95 from 200 samples/run); n65536-d384-ns1 b1 native 1.39x (p95 from 200 samples/run); n65536-d768-ns1 b1 native 1.42x (p95 from 200 samples/run); n1048576-d384-ns1 b16 per-batch wall 1.77x (p95 from 13 samples/run); n1048576-d384-ns10 b16 per-batch wall 1.39x (p95 from 13 samples/run); n262144-d384-ns1 b16 per-batch wall 1.58x (p95 from 13 samples/run); n262144-d768-ns1 b16 per-batch wall 2.12x (p95 from 13 samples/run); n65536-d384-ns1 b16 per-batch wall 1.40x (p95 from 13 samples/run); n65536-d768-ns1 b16 per-batch wall 1.51x (p95 from 13 samples/run)"
+    },
+    {
+      "gate": "practical",
+      "name": "crossover (or its absence) demonstrated",
+      "pass": true,
+      "detail": "d384 ns1: Metal first faster at 65536 vectors/scan; d384 ns10: Metal first faster at 26214 vectors/scan; d768 ns1: Metal first faster at 16384 vectors/scan; d768 ns10: Metal first faster at 26214 vectors/scan; CPU wins the smallest scan in at least one layout: true"
+    },
+    {
+      "gate": "product",
+      "name": "\u003e=20% p95 improvement in full cached-vector recall at representative scale, or \u003e=2x sustained throughput at matched p95",
+      "pass": true,
+      "detail": "best cached-vector p95 improvement 61%. n65536-d768-ns1 http cached_vector: cpu 7.928 -\u003e metal 3.117 ms p95 (-61%); n65536-d768-ns1 grpc cached_vector: cpu 7.620 -\u003e metal 2.984 ms p95 (-61%); n65536-d768-ns1 http text: cpu 18.792 -\u003e metal 19.373 ms p95 (+3%); n262144-d384-ns1 http cached_vector: cpu 10.937 -\u003e metal 6.131 ms p95 (-44%); n262144-d384-ns1 grpc cached_vector: cpu 10.865 -\u003e metal 5.466 ms p95 (-50%). sustained n262144-d384-ns1 10m0s, 4 clients: cpu 140 QPS @ p95 35.1 ms, metal 187 QPS @ p95 33.3 ms (1.34x, p95 matched within 10%: true)"
+    },
+    {
+      "gate": "product",
+      "name": "full text recall reported separately (does embedding swamp gains?)",
+      "pass": true,
+      "detail": "query embedding p50 10.70 ms. cpu-neon: full text p50 11.64 ms vs native 0.027 ms; metal: full text p50 12.15 ms vs native 0.229 ms. Embedding swamps the engine at fixture scale; at 64K×768 service level see text rows above"
+    },
+    {
+      "gate": "product",
+      "name": "budget \u003c= 2 GiB native allocations in default runs",
+      "pass": true,
+      "detail": "peak native bytes 1741 MiB (budget 2048 MiB); over-budget 1M×768 cases skipped before allocation"
+    },
+    {
+      "gate": "product",
+      "name": "no sustained swapping attributable to engine",
+      "pass": true,
+      "detail": "cpu swap delta -8 MiB, footprint 883–901 MiB, native bytes constant: true; metal swap delta -40 MiB, footprint 646–654 MiB, native bytes constant: true; whole-run swap 5331 -\u003e 5267 MiB (other applications active)"
+    },
+    {
+      "gate": "product",
+      "name": "no unbounded growth",
+      "pass": true,
+      "detail": "cpu swap delta -8 MiB, footprint 883–901 MiB, native bytes constant: true; metal swap delta -40 MiB, footprint 646–654 MiB, native bytes constant: true"
+    },
+    {
+      "gate": "quality",
+      "name": "real fixture Recall@10 \u003e= 0.8 on every backend, embedding provider and model (real retrieval works)",
+      "pass": true,
+      "detail": "llamacpp:bge-small-en-v1.5-q8_0/cpu-neon Recall@1 0.818, @5 1.000, @10 1.000, MRR 0.894 (33 labeled queries, run 20261130T223356Z-86848f4); llamacpp:bge-small-en-v1.5-q8_0/metal Recall@1 0.818, @5 1.000, @10 1.000, MRR 0.894 (33 labeled queries, run 20261130T223356Z-86848f4); llamacpp:nomic-embed-text-v1.5.Q8_0/cpu-neon Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261201T063047Z-62c423c); llamacpp:nomic-embed-text-v1.5.Q8_0/metal Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261201T063047Z-62c423c); ollama:ollama:nomic-embed-text/cpu-neon Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261130T114756Z-24e47e6); ollama:ollama:nomic-embed-text/metal Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261130T114756Z-24e47e6)"
+    }
+  ],
+  "correctness_pass": true,
+  "practical_pass": false,
+  "product_pass": true,
+  "quality_pass": true,
+  "measured_on_m2": true,
+  "verdict": "ITERATE",
+  "provisional": true,
+  "qualifiers": [
+    "5.2 GiB of swap was already in use when the benchmark started",
+    "Skipped n1048576-d768-ns1: snapshot estimate 3.01 GiB (1048576 x 768 FP32 = 3.22 GB raw) exceeds the native budget 2.00 GiB; not run (re-run with a higher -budget-mib only if available memory allows)",
+    "Skipped n1048576-d768-ns10: snapshot estimate 3.01 GiB (1048576 x 768 FP32 = 3.22 GB raw) exceeds the native budget 2.00 GiB; not run (re-run with a higher -budget-mib only if available memory allows)"
+  ],
+  "sensitivity": [
+    "If batch-16 cases (about 13 batch samples per run, so their p95 is effectively a max) were admitted, n262144-d768-ns1 batch 16 would reach 2.12x in wall p95 and the 2x criterion would pass. Rule 3 in docs/gates.md excludes them; a native batched kernel measured with \u003e= 100 samples per run would settle this."
+  ],
+  "verdict_reason": "GPU benefit is real but below the fixed targets; failing checks: practical: 64K+ dataset: Metal \u003e= 2x faster in p95 native search at one realistic workload (reproduced)"
+}
