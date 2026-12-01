@@ -255,6 +255,10 @@ mem_status mem_delete(mem_db *db, const char *namespace_, const char *event_id,
 
 mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err);
 
+/* Cheap readiness probe (O(1)): storage answers a query and the backend
+ * is initialized. Unlike mem_stats it does not count rows. */
+mem_status mem_ready(mem_db *db, mem_error *err);
+
 /* Consistent snapshot via the SQLite backup API. dest_path must not exist. */
 mem_status mem_backup(mem_db *db, const char *dest_path, mem_error *err);
 

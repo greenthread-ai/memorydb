@@ -1078,6 +1078,27 @@ mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err) {
     return st;
 }
 
+mem_status mem_ready(mem_db *db, mem_error *err) {
+    if (db == NULL) {
+        return mem_fail(err, MEM_ERR_INVALID, "db is required");
+    }
+    pthread_mutex_lock(&db->mu);
+    mem_status st = MEM_OK;
+    sqlite3_stmt *q = NULL;
+    int rc = sqlite3_prepare_v2(db->sql, "SELECT 1 FROM events LIMIT 1", -1, &q, NULL);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_step(q);
+    }
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
+        st = mem_fail(err, MEM_ERR_UNAVAILABLE, "storage not ready: %s", sqlite3_errmsg(db->sql));
+    } else if (db->nslots == 0) {
+        st = mem_fail(err, MEM_ERR_UNAVAILABLE, "backend not initialized");
+    }
+    sqlite3_finalize(q);
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
 /* ---------------------------------------------------------------- backup */
 
 mem_status mem_backup(mem_db *db, const char *dest_path, mem_error *err) {

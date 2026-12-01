@@ -119,10 +119,7 @@ func (s *Service) Ready(ctx context.Context) error {
 	if s.draining.Load() {
 		return errf(KindUnavailable, "draining")
 	}
-	if _, err := s.db.Stats(); err != nil {
-		return Classify(err)
-	}
-	return nil
+	return Classify(s.db.Ready())
 }
 
 // observe logs one operation without request content.

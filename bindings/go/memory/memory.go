@@ -609,6 +609,19 @@ func (d *DB) Stats() (*Stats, error) {
 	}, nil
 }
 
+// Ready is a cheap readiness probe (storage answers, backend initialized).
+func (d *DB) Ready() error {
+	var a cArena
+	defer a.free()
+	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.p == nil {
+		return ErrClosed
+	}
+	return nativeErr(C.mem_ready(d.p, cerr), cerr)
+}
+
 // Backup writes a consistent snapshot to destPath, which must not exist.
 func (d *DB) Backup(destPath string) error {
 	if err := checkStrings("path", destPath); err != nil {
