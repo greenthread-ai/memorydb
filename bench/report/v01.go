@@ -24,9 +24,10 @@ type concLevel struct {
 }
 
 type concResult struct {
-	Dataset string      `json:"dataset"`
-	Backend string      `json:"backend"`
-	Levels  []concLevel `json:"levels"`
+	Dataset  string      `json:"dataset"`
+	Backend  string      `json:"backend"`
+	Batching string      `json:"batching"` // "on", "off", or "" (runs before Phase 5)
+	Levels   []concLevel `json:"levels"`
 }
 
 type v01Matrix struct {
@@ -109,15 +110,20 @@ func renderV01(cur *v01Matrix, curDir string) string {
 
 	// 2. Concurrent native search.
 	if len(cur.Concurrency) > 0 {
-		fmt.Fprintf(&b, "\n### Concurrent native search (closed loop, one handle)\n\n| dataset | backend | 1 client QPS | 4 clients QPS (scaling) | 8 clients QPS (scaling) | p95 @ 4 clients ms |\n|---|---|---|---|---|---|\n")
+		fmt.Fprintf(&b, "\n### Concurrent native search (closed loop, one handle)\n\nBatching *off* (batch_max=1) is the same-build control for Phase 5.\n\n| dataset | backend | batching | 1 client QPS | 4 clients QPS (scaling) | 8 clients QPS (scaling) | p95 @ 4 clients ms |\n|---|---|---|---|---|---|---|\n")
 		for _, c := range cur.Concurrency {
 			l := map[int]concLevel{}
 			for _, x := range c.Levels {
 				l[x.Clients] = x
 			}
-			fmt.Fprintf(&b, "| %s | %s | %.0f | %.0f (%.2fx) | %.0f (%.2fx) | %.2f |\n", c.Dataset, c.Backend, l[1].MedQPS,
+			bt := c.Batching
+			if bt == "" {
+				bt = "n/a"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %.0f (%.2fx) | %.0f (%.2fx) | %.2f |\n", c.Dataset, c.Backend, bt, l[1].MedQPS,
 				l[4].MedQPS, l[4].Scaling, l[8].MedQPS, l[8].Scaling, l[4].MedP95)
 		}
+		b.WriteString(phase2Criterion(cur.Concurrency))
 		fmt.Fprintf(&b, "\nBrute-force exact search reads the whole eligible matrix per query, so concurrent throughput is bounded by memory bandwidth once the corpus no longer fits in cache (M2: ~100 GB/s shared by CPU and GPU). Cache-resident corpora scale with cores.\n")
 	}
 
@@ -248,7 +254,7 @@ func recommendation(cur *v01Matrix, ag *agentsRun, haveAg bool, lg *v01Matrix, h
 	// c) Native concurrency: does Metal saturate while queries queue?
 	concSeen, concFlat := false, false
 	for _, c := range cur.Concurrency {
-		if c.Backend == "metal" && len(c.Levels) > 0 {
+		if c.Backend == "metal" && c.Batching != "off" && len(c.Levels) > 0 {
 			last := c.Levels[len(c.Levels)-1]
 			if strings.Contains(c.Dataset, "n65536") || strings.Contains(c.Dataset, "n262144") {
 				concSeen = true
@@ -300,4 +306,37 @@ func fmtNum(v float64) string {
 		return "–"
 	}
 	return fmt.Sprintf("%.0f", v)
+}
+
+// phase2Criterion evaluates the unchanged V0.1 Phase 2 criterion: CPU
+// throughput at 4 concurrent clients >= 2.5x single-client throughput at
+// 64K x 384, with the engine defaults (batching on when measured).
+func phase2Criterion(cs []concResult) string {
+	for _, want := range []string{"on", ""} {
+		for _, c := range cs {
+			if c.Dataset != "n65536-d384-ns1" || c.Backend != "cpu" || c.Batching != want {
+				continue
+			}
+			var one, four concLevel
+			for _, l := range c.Levels {
+				switch l.Clients {
+				case 1:
+					one = l
+				case 4:
+					four = l
+				}
+			}
+			if one.MedQPS == 0 || four.MedQPS == 0 {
+				continue
+			}
+			x := four.MedQPS / one.MedQPS
+			verdict := "NOT MET"
+			if x >= 2.5 {
+				verdict = "MET"
+			}
+			return fmt.Sprintf("\n**V0.1 Phase 2 criterion** (CPU, 64K×384, 4 clients ≥ 2.5× single-client throughput, engine defaults): %.0f vs %.0f QPS = **%.2fx — %s**.\n",
+				four.MedQPS, one.MedQPS, x, verdict)
+		}
+	}
+	return ""
 }
