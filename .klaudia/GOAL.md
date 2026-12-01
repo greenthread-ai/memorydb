@@ -49,14 +49,14 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
 - [x] Measured: median time for a 1-event append to become searchable at 256K×384 is **< 10 ms** (V0: ~1.8 s), recorded by `make bench`.
 
 ### Phase 2 — Concurrent searches
-- [ ] Searches pin a refcounted, immutable snapshot generation and score without holding the engine write lock.
+- [x] Searches pin a refcounted, immutable snapshot generation and score without holding the engine write lock.
   - Each in-flight search has its own score buffer (pooled; Metal buffers included).
   - A pool of SQLite read connections (WAL) is used for hit lookups.
   - Writes and publishes stay serialised.
   - The lock order is documented in `include/memory.h`.
-- [ ] Concurrent appends never affect rows a search is reading: readers capture the delta row count at pin time. Compaction swaps generations only after older pins are released.
-- [ ] A stress test with readers, writers, deletes and compaction running together has no errors, no stale results (read-your-write) and no cross-namespace hits. `make tsan` and `make sanitize` pass.
-- [ ] Measured: CPU search throughput at 4 concurrent clients is **≥ 2.5×** single-client throughput at 64K×384. The sustained 4-client p95 is reported against V0 (59 ms CPU / 68 ms Metal at 256K×384).
+- [x] Concurrent appends never affect rows a search is reading: readers capture the delta row count at pin time. Compaction swaps generations only after older pins are released.
+- [x] A stress test with readers, writers, deletes and compaction running together has no errors, no stale results (read-your-write) and no cross-namespace hits. `make tsan` and `make sanitize` pass.
+- [ ] **NOT MET (memory-bandwidth bound; see Notes).** Measured: CPU search throughput at 4 concurrent clients is **≥ 2.5×** single-client throughput at 64K×384. The sustained 4-client p95 is reported against V0 (59 ms CPU / 68 ms Metal at 256K×384).
 
 ### Phase 3 — Python agent SDK, multi-agent demo, agent benchmark
 - [ ] `sdk/python/memorydb/` is a stdlib-only HTTP client:
@@ -106,23 +106,30 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 
 ### Notes
 
-- **Phase 1 done (bda3e1b engine, cc48883 Go fix):**
-  - Snapshot: sorted base + preallocated delta runs per (namespace, conversation) + tombstone bitmap (`src/core/snapshot.c`).
-  - Backend `score()` takes row ranges. Metal uses one command buffer per query, with one dispatch per range.
-  - Compaction runs in memory and falls back to a SQLite rebuild when over budget. ABI v2 adds stats fields (delta_rows, tombstones, compactions, delta_publishes), also in proto and the Go binding.
-  - `tests/c/test_delta.c` passes under `make test` and `make sanitize`, and is in TESTS: randomized vs fresh rebuild on cpu-ref, cpu and metal (90,590 checks), tight-budget fallback, crash mid-compaction.
-  - `make test`, `make sanitize`, `make tsan` and `make test-metal` all pass.
-  - Budget tests scaled up because an empty snapshot now reserves 4096 delta rows plus 1024 run slots (~150–350 KiB at small dims).
-- **Measured, 1-event append at 256K×384** (dirty-tree check run, `build/p1-append`; the formal record is the Phase 4 `make bench`):
-  - **Ack** (published, so searchable by contract): ~0.3 ms median, versus V0 ~1.8 s.
-  - **Ack + one verifying full-namespace search** (V0's metric): metal 5.9 ms, cpu 10.0 ms. The CPU figure is the 9.5 ms 256K scan itself, not publication.
-  - A Go binding bug was found and fixed: `Append` and `service.Append` called `Stats()` (O(N) `count(*)` scans, ~100 ms at 256K). The profile is now cached at Open.
-- **Remaining known O(N) path:** `mem_stats` (and so `/readyz`, `/v1/stats`) still runs `count(*)` over three tables. That's fine for admin use, but `/readyz` should get a cheap probe before the agent benchmark polls it.
-- **Next step: Phase 2 (concurrent searches).**
-  1. Move score buffers out of `mem_snapshot` into a per-search pool.
-  2. Make `mem_snapshot` refcounted, with searches pinning `db->snap` plus the delta row count under a short lock, then scoring and running top-k without `db->mu`.
-  3. Writers keep `db->mu`. Delta appends past the pinned row count are invisible to readers.
-  4. Tombstones can't be set in place while readers scan. Either copy the tombstone bitmap on delete (copy-on-write, new generation), or take a per-generation `tomb_count` and an append-only list of deleted rows.
-  5. Compaction installs a new generation; the old one is freed when its refcount drops to 0.
-  6. Hydration needs a pool of SQLite read connections.
-  7. Metal needs per-search score buffers wrapped as MTLBuffers. Use a pool of N buffers sized to capacity, or allocate shared scores per pinned generation × N slots.
+- **Phase 1 done** (bda3e1b engine, cc48883 Go fix):
+  - Incremental publication: base + delta runs + tombstones + in-memory compaction. `tests/c/test_delta.c` passes (90,590 checks).
+  - 1-event append ack at 256K×384 is ~0.3 ms; with a verifying full-namespace search it's metal 5.9 ms / cpu 10.0 ms (the scan dominates). V0 was ~1.8 s.
+- **Phase 2 engine done (0bac46f):**
+  - Searches pin a refcounted generation under `mu` (rebuild if dirty, copy ranges, take a pooled page-aligned score buffer), then score, run top-k and hydrate unlocked using a pool of read-only SQLite connections (hydration runs in a read transaction and skips hits deleted after the pin).
+  - Backend `score()` writes sequentially into a caller buffer. Metal wraps it per call with a private query buffer.
+  - Tombstones use relaxed atomics. Lock order and visibility rules are in `include/memory.h`.
+  - `tests/c/test_concurrency.c` (4 writers with read-your-write and delete-not-returned checks, 4 readers, compactions under load, final state vs rebuild) is in `make test`, `sanitize` and `tsan` (cpu, cpu-ref; TSan clean) and in `test-metal` (metal, auto).
+  - All suites pass.
+- **Phase 2 throughput criterion not met.** The cause is the hardware ceiling, not the engine. CPU scaling at 4/8 clients (`bench/matrix -concurrency-*`, runs in `build/p2-conc*`):
+
+  | corpus (bytes per query) | 4 clients | 8 clients |
+  |---|---|---|
+  | 4K×384 (6 MB, cache-resident) | 3.10× | 3.96× |
+  | 16K×384 | 2.49× | 2.48× |
+  | 64K×384 (96 MB) | 2.09× (≈97 GB/s) | 1.49× |
+  | 256K×384 | 1.89× (≈87 GB/s) | 1.32× |
+
+  - One core streams ≈47 GB/s; four saturate the M2's ≈100 GB/s LPDDR5. Near-linear scaling on cache-resident data shows the engine isn't serializing.
+  - Metal shares the same unified-memory bandwidth: at 64K it does 808 qps at 4 clients (1.27× its single-client rate), below 4 CPU cores (965).
+  - Meeting 2.5× at 64K would need fewer bytes per query, e.g. FP16/int8 vectors, which V0/V0.1 scope excludes as quantization. **The user should decide:** accept the bandwidth ceiling as the finding, or re-scope (e.g. measure scaling at a cache-resident size, or allow FP16 as an experiment).
+- **Sustained 4-client p95** (spec asks to report vs V0 59/68 ms at 256K×384): `make bench`'s sustained section will record it in Phase 4. At 4 clients in this run, p95 is cpu 28.8 ms and metal 29.8 ms at 256K, down from V0's 59/68 ms because searches no longer queue behind one lock.
+- **Remaining known O(N) path:** `mem_stats` (`/readyz`, `/v1/stats`) runs `count(*)` over three tables. Give `/readyz` a cheap probe before the agent benchmark.
+- **Next step:**
+  1. Ask the user about the Phase 2 throughput criterion.
+  2. Meanwhile start Phase 3: the Python stdlib SDK in `sdk/python/memorydb` (`MemoryClient` over HTTP JSON, typed errors, retries via idempotent replay), its unittest suite against a real `memoryd`, and `make sdk-test`.
+  3. Then the `examples/agents` demo and `bench/agents`.
