@@ -143,15 +143,15 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - Uses a deterministic hashed bag-of-words embedding, 512-d with 4 signed features per word. 64-d with 2 features caused agent-name hash collisions at 16 agents.
 - **`bench/agents` done (b3f529e; first run `bench/results/20261201T041757Z-b3f529e-agents`, 36 cases, 0 errors, not a clean-machine baseline):**
   - `make bench-agents` builds or verifies the corpora (`bench/matrix -build-only`), then runs `bench/agents/bench.py`: N load agent processes (SDK over HTTP, 80/20) plus a probe writer and reader for cross-process write-to-recall.
-  - Results, median across runs:
+  - Results, median of 3 runs (ops/s, recall p50 ms, write→recall p50 ms):
 
     | corpus | 1 agent | 4 agents | 16 agents |
     |---|---|---|---|
-    | 4K | ~1.3K ops/s, write→recall p50 ~1.4 ms | ~4K ops/s | ~4.5K ops/s (Python clients are the bottleneck) |
-    | 64K | write→recall p50 ~5 ms | ~0.75K ops/s for cpu and metal | about the same (bandwidth) |
-    | 256K | ~110–190 ops/s | — | p95 recall ~100 ms with queueing |
+    | 4K | cpu 1267 ops/s, 0.77 ms, 1.23 ms | 2.5–2.9K ops/s | 1.8–2.1K ops/s (drops: Python agent processes compete with memoryd for the 8 cores) |
+    | 64K | cpu 256 / metal 324 ops/s, w2r 7.7 / 5.6 ms | cpu 543, metal 553, auto 674 | cpu 634, metal 792 |
+    | 256K | cpu 69 / metal 109 ops/s, w2r 26 / 17 ms | — | cpu 174 vs metal 246, recall p95 184 / 99 ms |
 
-  - Metal helps single-agent latency at 64K+ but not aggregate throughput, the same bandwidth story as Phase 2.
+  - **New finding:** with real agent processes on the same machine, Metal wins aggregate throughput at 64K+ (by 25–40% at 16 agents). In the native-only concurrency test, CPU threads won. The agents consume CPU, so offloading the scan to the GPU frees cores, even though memory bandwidth is shared.
   - `mem_ready` (6e2f492) gives an O(1) `/readyz`.
 - **Phase 3 complete.** Still open: the Phase 2 throughput criterion, which needs the user's decision.
 - **Next step: Phase 4.**
