@@ -166,19 +166,16 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 	if n := len(req.GetEvents()); n == 0 || n > MaxEventsPerAppend {
 		return nil, errf(KindInvalid, "events must contain 1..%d events", MaxEventsPerAppend)
 	}
-	st, err := s.db.Stats()
-	if err != nil {
-		return nil, err
-	}
-	if st.ProfileID == "" {
+	dbProfile, dim := s.db.Profile()
+	if dbProfile == "" {
 		return nil, errf(KindInvalid, "database has no embedding profile (set MEMORY_EMBED_DIM)")
 	}
 	profile := req.GetProfileId()
 	if profile == "" {
-		profile = st.ProfileID
+		profile = dbProfile
 	}
-	if profile != st.ProfileID {
-		return nil, errf(KindInvalid, "profile_id %q does not match database profile %q", profile, st.ProfileID)
+	if profile != dbProfile {
+		return nil, errf(KindInvalid, "profile_id %q does not match database profile %q", profile, dbProfile)
 	}
 	nowMs := s.now().UnixMilli()
 	evs := make([]memory.Event, len(req.GetEvents()))
@@ -214,8 +211,8 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 			return nil, errf(KindInvalid, "event %d: too many chunks", i)
 		}
 		for j, c := range e.GetChunks() {
-			if uint32(len(c.GetVector())) != st.Dim {
-				return nil, errf(KindInvalid, "event %d chunk %d: vector has %d dims, profile has %d", i, j, len(c.GetVector()), st.Dim)
+			if uint32(len(c.GetVector())) != dim {
+				return nil, errf(KindInvalid, "event %d chunk %d: vector has %d dims, profile has %d", i, j, len(c.GetVector()), dim)
 			}
 			ev.Chunks = append(ev.Chunks, memory.Chunk{ByteStart: c.GetByteStart(), ByteEnd: c.GetByteEnd(),
 				TokenCount: c.GetTokenCount(), Vector: c.GetVector()})
@@ -225,7 +222,7 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 		}
 		evs[i] = ev
 	}
-	if err := s.embedEvents(ctx, evs, st.Dim); err != nil {
+	if err := s.embedEvents(ctx, evs, dim); err != nil {
 		return nil, err
 	}
 	for i := range evs {

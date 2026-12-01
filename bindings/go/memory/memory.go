@@ -150,6 +150,10 @@ type Options struct {
 type DB struct {
 	mu sync.RWMutex // guards p against concurrent Close
 	p  *C.mem_db
+	// The embedding profile is fixed once a database is open (one profile
+	// per database), so it is read once at Open instead of per call.
+	profileID  string
+	profileDim uint32
 }
 
 // checkStrings rejects identifiers containing NUL, which C would truncate.
@@ -254,7 +258,14 @@ func Open(o Options) (*DB, error) {
 	if err := nativeErr(C.mem_open(opts, &db, cerr), cerr); err != nil {
 		return nil, err
 	}
-	return &DB{p: db}, nil
+	d := &DB{p: db}
+	st, err := d.Stats()
+	if err != nil {
+		C.mem_close(db)
+		return nil, err
+	}
+	d.profileID, d.profileDim = st.ProfileID, st.Dim
+	return d, nil
 }
 
 // Close closes the database, waiting for in-flight calls on this handle.
@@ -407,15 +418,15 @@ func (d *DB) Append(events []Event) ([]AppendResult, error) {
 }
 
 func (d *DB) dim() (uint32, error) {
-	s, err := d.Stats()
-	if err != nil {
-		return 0, err
-	}
-	if s.Dim == 0 {
+	if d.profileDim == 0 {
 		return 0, &Error{Status: StatusInvalid, Message: "no embedding profile configured"}
 	}
-	return s.Dim, nil
+	return d.profileDim, nil
 }
+
+// Profile returns the database's embedding profile ID and dimension ("" and
+// 0 if none is configured). Cheap: cached at Open.
+func (d *DB) Profile() (id string, dim uint32) { return d.profileID, d.profileDim }
 
 // SearchRequest is an exact vector search within one namespace.
 type SearchRequest struct {
