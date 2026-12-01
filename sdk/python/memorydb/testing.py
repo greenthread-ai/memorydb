@@ -47,12 +47,16 @@ class Server:
         return Path(self.log_path).read_text(errors="replace")
 
 
-def start_memoryd(db_path: str, *, dim: int = 4, backend: str = "cpu", extra_env: dict[str, str] | None = None,
-                  startup_timeout: float = 30.0) -> Server:
-    """Starts memoryd on ephemeral loopback ports with a precomputed-vector profile."""
+def start_memoryd(db_path: str, *, dim: int | None = 4, backend: str = "cpu",
+                  extra_env: dict[str, str] | None = None, startup_timeout: float = 120.0) -> Server:
+    """Starts memoryd on ephemeral loopback ports. ``dim`` creates a precomputed-vector
+    profile on a new database; ``dim=None`` reuses the profile stored in the database."""
     log_path = db_path + ".memoryd.log"
     env = dict(os.environ)
-    env.update({"MEMORY_DB_PATH": db_path, "MEMORY_EMBED_DIM": str(dim), "MEMORY_BACKEND": backend,
+    env.pop("MEMORY_EMBED_DIM", None)
+    if dim is not None:
+        env["MEMORY_EMBED_DIM"] = str(dim)
+    env.update({"MEMORY_DB_PATH": db_path, "MEMORY_BACKEND": backend,
                 "MEMORY_HTTP_ADDR": "127.0.0.1:0", "MEMORY_GRPC_ADDR": "127.0.0.1:0",
                 "MEMORY_EMBED_PROVIDER": env.get("MEMORY_EMBED_PROVIDER", "none")})
     if extra_env:

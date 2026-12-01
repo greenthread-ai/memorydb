@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents bench-agents clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity test_delta test_concurrency
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention verify verify-ci report sdk-test demo-agents
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents
 
 GO      ?= go
 GOPKG   := github.com/nickglynn/memorydb
@@ -121,6 +121,18 @@ DEMO_BACKEND ?= auto
 demo-agents: go-build
 	@command -v $(PYTHON) >/dev/null 2>&1 || { echo "demo-agents: $(PYTHON) not found (Python >= 3.10 required)" >&2; exit 1; }
 	MEMORYD=$(CURDIR)/bin/memoryd $(PYTHON) examples/agents/demo.py --agents $(AGENTS) --backend $(DEMO_BACKEND)
+
+# Multi-agent benchmark (Python SDK): 1/4/8/16 agent processes, 80/20 recall/remember,
+# cross-process write-to-recall latency, on seeded corpora built by bench/matrix.
+AGENT_SIZES ?= 4096,65536,262144
+AGENT_LEVELS ?= 1,4,8,16
+AGENT_BACKENDS ?= cpu,metal,auto
+AGENT_ARGS ?=
+bench-agents: go-build
+	@command -v $(PYTHON) >/dev/null 2>&1 || { echo "bench-agents: $(PYTHON) not found (Python >= 3.10 required)" >&2; exit 1; }
+	$(GO) run -ldflags "$(BENCH_LDFLAGS)" ./bench/matrix -build-only -sizes $(AGENT_SIZES) -dims 384 -layouts 1
+	MEMORYD=$(CURDIR)/bin/memoryd $(PYTHON) bench/agents/bench.py --sizes $(AGENT_SIZES) --agents $(AGENT_LEVELS) \
+	  --backends $(AGENT_BACKENDS) $(AGENT_ARGS)
 
 # Real-mode quality evaluation: needs the local embedding provider
 # (scripts/embed-server.sh start). Never silently skipped.

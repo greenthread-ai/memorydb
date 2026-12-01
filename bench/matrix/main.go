@@ -53,6 +53,7 @@ type options struct {
 	Notes           string
 	RunID           string
 	BuildFlags      string
+	BuildOnly       bool
 	MemoryHeadroom  uint64
 	ServiceDatasets []string
 	ConcDatasets    []string
@@ -119,6 +120,7 @@ func main() {
 	flag.StringVar(&o.Notes, "notes", "", "ambient/thermal/operator notes recorded in the report")
 	flag.StringVar(&o.RunID, "run-id", "", "run ID (default UTC timestamp + git sha)")
 	flag.StringVar(&o.BuildFlags, "build-flags", buildFlags, "native build flags (set by Makefile)")
+	flag.BoolVar(&o.BuildOnly, "build-only", false, "only build/verify the datasets (prints their paths) and exit")
 	flag.Parse()
 	o.Sizes, o.Dims, o.Layouts, o.Batches = parseInts(sizes), parseInts(dims), parseInts(layouts), parseInts(batches)
 	o.Backends, o.ServiceDatasets = splitList(backends), splitList(svc)
@@ -277,6 +279,25 @@ func run(o *options) error {
 			"sizes": o.Sizes, "dims": o.Dims, "layouts": o.Layouts, "backends": o.Backends, "batches": o.Batches,
 			"budget_bytes": o.Budget, "parity_queries": o.ParityQueries, "sustain": o.Sustain.String(),
 			"sustain_dataset": o.SustainDataset, "sustain_clients": o.SustainClients, "notes": o.Notes}}
+	if o.BuildOnly {
+		for _, dim := range o.Dims {
+			for _, layout := range o.Layouts {
+				for _, n := range o.Sizes {
+					d := &dataset{N: n, Dim: dim, Layout: layout, Seed: o.Seed}
+					d.Dir = filepath.Join(o.Data, fmt.Sprintf("%s-s%d", d.name(), o.Seed))
+					if reason := b.admissible(d); reason != "" {
+						b.skip(d.name(), reason)
+						continue
+					}
+					if _, err := d.ensure(o.Budget, b.logf); err != nil {
+						return err
+					}
+					fmt.Printf("%s %s %s\n", d.name(), d.path(), d.Manifest.VectorSHA256)
+				}
+			}
+		}
+		return nil
+	}
 	outDir := filepath.Join(o.Out, o.RunID)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
