@@ -72,7 +72,7 @@ func (b *bench) appendBench(d *dataset) error {
 		if err := copyFile(d.path(), tmp); err != nil {
 			return err
 		}
-		db, err := memory.Open(memory.Options{Path: tmp, Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+		db, err := memory.Open(memory.Options{Path: tmp, Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: uint32(b.o.BatchMax)})
 		if err != nil {
 			return err
 		}
@@ -192,7 +192,7 @@ func (b *bench) serviceBench(d *dataset) error {
 			return results[k]
 		}
 		for run := 0; run < b.o.Runs; run++ {
-			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: uint32(b.o.BatchMax)})
 			if err != nil {
 				return err
 			}
@@ -382,7 +382,7 @@ func (b *bench) sustained(d *dataset, outDir string) error {
 		if !contains(b.o.Backends, be) {
 			continue
 		}
-		db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+		db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: uint32(b.o.BatchMax)})
 		if err != nil {
 			return err
 		}
@@ -557,7 +557,7 @@ func (b *bench) contention() error {
 			c := &caseResult{Dataset: d.name(), N: d.N, Dim: d.Dim, Layout: d.Layout, Backend: be + " (llm active)", Batch: 1,
 				EligibleAvg: float64(d.N / d.Layout)}
 			for run := 0; run < b.o.Runs; run++ {
-				db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+				db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: uint32(b.o.BatchMax)})
 				if err != nil {
 					cancel()
 					wg.Wait()
@@ -620,6 +620,7 @@ type concLevel struct {
 type concResult struct {
 	Dataset  string      `json:"dataset"`
 	Backend  string      `json:"backend"`
+	Batching string      `json:"batching"` // "on" (default batch_max) or "off" (batch_max=1)
 	Duration string      `json:"duration_per_level"`
 	Levels   []concLevel `json:"levels"`
 }
@@ -630,25 +631,42 @@ type concResult struct {
 func (b *bench) concurrency(d *dataset) error {
 	qs := b.queries[d.Dim]
 	res := map[string]*concResult{}
-	for run := 0; run < b.o.Runs; run++ {
-		for _, be := range rotate([]string{"cpu", "metal"}, run) {
-			if !contains(b.o.Backends, be) {
-				continue
+	modes := []string{"on"}
+	if b.o.ConcBatchAB {
+		modes = append(modes, "off")
+	}
+	type variant struct{ be, mode string }
+	var variants []variant
+	for _, be := range []string{"cpu", "metal"} {
+		if contains(b.o.Backends, be) {
+			for _, m := range modes {
+				variants = append(variants, variant{be, m})
 			}
-			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+		}
+	}
+	for run := 0; run < b.o.Runs; run++ {
+		for vi := range variants {
+			v := variants[(vi+run)%len(variants)]
+			be := v.be
+			bm := uint32(b.o.BatchMax)
+			if v.mode == "off" {
+				bm = 1
+			}
+			key := be + "/" + v.mode
+			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: bm})
 			if err != nil {
 				return err
 			}
 			for w := 0; w < b.o.Warmup; w++ {
 				_, _ = db.Search(memory.SearchRequest{Namespace: "ns0", Query: qs[w], TopK: 10})
 			}
-			cr := res[be]
+			cr := res[key]
 			if cr == nil {
-				cr = &concResult{Dataset: d.name(), Backend: be, Duration: b.o.ConcDuration.String()}
+				cr = &concResult{Dataset: d.name(), Backend: be, Batching: v.mode, Duration: b.o.ConcDuration.String()}
 				for _, c := range b.o.ConcClients {
 					cr.Levels = append(cr.Levels, concLevel{Clients: c})
 				}
-				res[be] = cr
+				res[key] = cr
 			}
 			for li, clients := range b.o.ConcClients {
 				var mu sync.Mutex
@@ -688,9 +706,9 @@ func (b *bench) concurrency(d *dataset) error {
 			db.Close()
 		}
 	}
-	for _, be := range []string{"cpu", "metal"} {
-		cr := res[be]
-		if cr == nil {
+	for _, v := range variants {
+		cr := res[v.be+"/"+v.mode]
+		if cr == nil || cr.Levels[0].MedQPS == 0 && cr.Levels[0].QPS == nil {
 			continue
 		}
 		for i := range cr.Levels {
@@ -706,7 +724,7 @@ func (b *bench) concurrency(d *dataset) error {
 		for _, lv := range cr.Levels {
 			parts = append(parts, fmt.Sprintf("%dc %.0f qps (%.2fx) p95 %.2f ms", lv.Clients, lv.MedQPS, lv.Scaling, lv.MedP95))
 		}
-		b.logf("concurrency %s %s: %s", d.name(), be, strings.Join(parts, "; "))
+		b.logf("concurrency %s %s batching=%s: %s", d.name(), v.be, v.mode, strings.Join(parts, "; "))
 	}
 	return nil
 }

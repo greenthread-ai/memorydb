@@ -60,6 +60,8 @@ type options struct {
 	ConcDatasets    []string
 	ConcClients     []int
 	ConcDuration    time.Duration
+	BatchMax        uint
+	ConcBatchAB     bool
 }
 
 func parseInts(s string) []int {
@@ -112,6 +114,8 @@ func main() {
 	flag.StringVar(&conc, "concurrency-datasets", "n4096-d384-ns1,n65536-d384-ns1,n262144-d384-ns1", "datasets for the concurrent-search benchmark ('' = skip)")
 	flag.StringVar(&concClients, "concurrency-clients", "1,2,4,8", "closed-loop client counts")
 	flag.DurationVar(&o.ConcDuration, "concurrency-duration", 5*time.Second, "measurement time per client level per run")
+	flag.UintVar(&o.BatchMax, "batch-max", 0, "engine batch_max for all opens (0 = default 16, 1 = off)")
+	flag.BoolVar(&o.ConcBatchAB, "concurrency-batch-ab", true, "also run the concurrency section with batching off (batch_max=1) as an A/B control")
 	flag.DurationVar(&o.Sustain, "sustain", 10*time.Minute, "sustained run duration per backend (0 = skip)")
 	flag.StringVar(&o.SustainDataset, "sustain-dataset", "n262144-d384-ns1", "dataset for sustained run")
 	flag.IntVar(&o.SustainClients, "sustain-clients", 4, "closed-loop clients in sustained run")
@@ -280,7 +284,7 @@ func run(o *options) error {
 	b.rep = &report{RunID: o.RunID, Started: start.Format(time.RFC3339), Environment: env, SwapBefore: swapUsedBytes(),
 		Options: map[string]any{"seed": o.Seed, "runs": o.Runs, "queries": o.Queries, "warmup": o.Warmup, "k": 10,
 			"sizes": o.Sizes, "dims": o.Dims, "layouts": o.Layouts, "backends": o.Backends, "batches": o.Batches,
-			"budget_bytes": o.Budget, "parity_queries": o.ParityQueries, "sustain": o.Sustain.String(),
+			"budget_bytes": o.Budget, "batch_max": o.BatchMax, "parity_queries": o.ParityQueries, "sustain": o.Sustain.String(),
 			"sustain_dataset": o.SustainDataset, "sustain_clients": o.SustainClients, "notes": o.Notes}}
 	if o.BuildOnly {
 		for _, dim := range o.Dims {
@@ -437,7 +441,7 @@ func (b *bench) matrix(d *dataset) error {
 		for pos, be := range order {
 			runtime.GC()
 			t0 := time.Now()
-			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+			db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: uint32(b.o.BatchMax)})
 			if err != nil {
 				if be == "metal" || memory.StatusOf(err) != memory.StatusUnavailable {
 					return fmt.Errorf("%s open %s: %w", d.name(), be, err)
@@ -594,7 +598,7 @@ func (b *bench) parity(d *dataset) error {
 		if be == "auto" {
 			continue
 		}
-		db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget})
+		db, err := memory.Open(memory.Options{Path: d.path(), Backend: backendKind(be), MaxNativeBytes: b.o.Budget, BatchMax: uint32(b.o.BatchMax)})
 		if err != nil {
 			return fmt.Errorf("parity open %s: %w", be, err)
 		}

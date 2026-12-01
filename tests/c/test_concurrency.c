@@ -38,17 +38,21 @@ enum { DIM = 16, WRITERS = 4, READERS = 4, OPS = 1400, PRELOAD = 3000 };
 static const char *const k_ns[WRITERS] = {"w0", "w1", "w2", "w3"};
 static char g_dir[256];
 
-static mem_db *open_db(const char *path, mem_backend_kind kind) {
+static mem_db *open_db_bm(const char *path, mem_backend_kind kind, uint32_t batch_max) {
     mem_profile p = {.id = "conc", .dim = DIM, .provider = "synthetic", .model = "m",
                      .revision = "1", .tokenizer = "t", .normalization = "l2-fp32"};
     mem_open_options o = {.struct_size = sizeof o, .path = path, .backend = kind, .profile = &p,
-                          .auto_gpu_min_rows = 2000};
+                          .auto_gpu_min_rows = 2000, .batch_max = batch_max};
     mem_db *db = NULL;
     mem_error err = {{0}};
     if (mem_open(&o, &db, &err) != MEM_OK) {
         fprintf(stderr, "  open: %s\n", err.message);
     }
     return db;
+}
+
+static mem_db *open_db(const char *path, mem_backend_kind kind) {
+    return open_db_bm(path, kind, 0);
 }
 
 static const char k_text[] = "concurrency stress event text";
@@ -264,7 +268,10 @@ static void batched_parity(mem_backend_kind kind, const char *name) {
     mem_error err = {{0}};
     mem_stats(db, &st, &err);
     mem_db *ref = open_db(path, MEM_BACKEND_CPU_REF);
-    int mism = 0;
+    /* Same backend with batching disabled: batched scores must be bitwise
+     * identical to scoring alone (deterministic regardless of batching). */
+    mem_db *solo = open_db_bm(path, kind, 1);
+    int mism = 0, not_identical = 0;
     for (int t = 0; t < BP_THREADS && ref; t++) {
         for (int i = 0; i < BP_QUERIES; i++) {
             float q[DIM];
@@ -286,17 +293,32 @@ static void batched_parity(mem_backend_kind kind, const char *name) {
                     }
                 }
             }
+            mem_results *alone = NULL;
+            CHECK(solo && mem_search(solo, &req, &alone, &err) == MEM_OK);
+            if (got && alone) {
+                CHECK(got->count == alone->count);
+                for (uint32_t h = 0; h < got->count && h < alone->count; h++) {
+                    if (got->hits[h].chunk_id != alone->hits[h].chunk_id ||
+                        got->hits[h].score != alone->hits[h].score) {
+                        not_identical++;
+                    }
+                }
+            }
+            mem_free_results(alone);
             mem_free_results(want);
             mem_free_results(got);
         }
     }
     CHECK(mism == 0);
-    printf("  %-8s batched parity: %d searches, %llu submissions, %llu batched queries, mismatches %d\n",
+    CHECK(not_identical == 0);
+    printf("  %-8s batched parity: %d searches, %llu submissions, %llu batched queries, mismatches %d, "
+           "not bitwise-identical to unbatched %d\n",
            st.backend, BP_THREADS * BP_QUERIES, (unsigned long long)st.submissions,
-           (unsigned long long)st.batched_queries, mism);
+           (unsigned long long)st.batched_queries, mism, not_identical);
     CHECK(st.batched_queries > 0);                       /* batches really formed */
     CHECK(st.submissions < (uint64_t)(BP_THREADS * BP_QUERIES)); /* fewer submissions than searches */
     CHECK(st.backend_dispatches >= (uint64_t)(BP_THREADS * BP_QUERIES)); /* counters stay per query */
+    mem_close(solo);
     mem_close(ref);
     mem_close(db);
 }

@@ -14,6 +14,10 @@
 #define HOOK(db, flag) false
 #endif
 
+#ifndef MEM_CPU_LANES
+#define MEM_CPU_LANES 2u /* concurrent CPU scans before searches start batching */
+#endif
+
 static mem_status batcher_init(mem_batcher *b, uint32_t lanes);
 static void batcher_destroy(mem_batcher *b);
 
@@ -138,7 +142,7 @@ mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) 
     for (uint32_t i = 0; st == MEM_OK && i < db->nslots; i++) {
         /* GPU submissions serialize on the device: one lane, batch the rest.
          * CPU: two concurrent scans before batching kicks in. */
-        if (batcher_init(&db->batchers[i], db->slots[i].caps.gpu ? 1u : 2u) != MEM_OK) {
+        if (batcher_init(&db->batchers[i], db->slots[i].caps.gpu ? 1u : MEM_CPU_LANES) != MEM_OK) {
             st = mem_fail(err, MEM_ERR_INTERNAL, "batcher init failed");
         } else {
             db->nbatchers++;

@@ -124,10 +124,10 @@ func markdownReport(r *report) string {
 	}
 
 	if len(r.Concurrency) > 0 {
-		fmt.Fprintf(&b, "\n## Concurrent search (closed loop, one handle, median across runs)\n\n| dataset | backend | clients | QPS | vs 1 client | p50 ms | p95 ms | p99 ms | errors |\n|---|---|---|---|---|---|---|---|---|\n")
+		fmt.Fprintf(&b, "\n## Concurrent search (closed loop, one handle, median across runs)\n\n| dataset | backend | batching | clients | QPS | vs 1 client | p50 ms | p95 ms | p99 ms | errors |\n|---|---|---|---|---|---|---|---|---|---|\n")
 		for _, c := range r.Concurrency {
 			for _, lv := range c.Levels {
-				fmt.Fprintf(&b, "| %s | %s | %d | %.0f | %.2fx | %.3f | %.3f | %.3f | %d |\n", c.Dataset, c.Backend, lv.Clients, lv.MedQPS, lv.Scaling, lv.MedP50, lv.MedP95, lv.MedP99, lv.Errors)
+				fmt.Fprintf(&b, "| %s | %s | %s | %d | %.0f | %.2fx | %.3f | %.3f | %.3f | %d |\n", c.Dataset, c.Backend, c.Batching, lv.Clients, lv.MedQPS, lv.Scaling, lv.MedP50, lv.MedP95, lv.MedP99, lv.Errors)
 			}
 		}
 	}
