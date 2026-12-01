@@ -150,25 +150,28 @@ static mem_status metal_load(void *state, const mem_snapshot_view *view, void **
     }
 }
 
-static mem_status metal_score(void *state, void *snap, const float *query, uint64_t lo,
-                              uint64_t hi, mem_backend_timing *timing, char *msg,
-                              size_t msg_len) {
+static mem_status metal_score(void *state, void *snap, const float *query,
+                              const mem_row_range *ranges, uint32_t nranges,
+                              mem_backend_timing *timing, char *msg, size_t msg_len) {
     @autoreleasepool {
         MemMetalState *s = (__bridge MemMetalState *)state;
         MemMetalSnapshot *ms = (__bridge MemMetalSnapshot *)snap;
-        if (lo > hi || hi > ms.rows || ms.dim > MEM_MAX_DIM) {
+        if (ms.dim > MEM_MAX_DIM) {
             return MEM_ERR_INTERNAL;
         }
-        if (hi == lo) {
+        uint32_t live = 0;
+        for (uint32_t r = 0; r < nranges; r++) {
+            if (ranges[r].lo > ranges[r].hi || ranges[r].hi > ms.rows) {
+                return MEM_ERR_INTERNAL;
+            }
+            live += ranges[r].hi > ranges[r].lo;
+        }
+        if (live == 0) {
             *timing = (mem_backend_timing){0};
             return MEM_OK;
         }
         uint64_t t0 = now_ns();
         memcpy(s.queryBuf.contents, query, (size_t)ms.dim * sizeof(float));
-        DotParams p = {.lo = (uint32_t)lo,
-                       .rows = (uint32_t)(hi - lo),
-                       .dim = ms.dim,
-                       .vec4 = (ms.dim % 4 == 0) ? 1u : 0u};
         id<MTLCommandBuffer> cb = [s.queue commandBufferWithUnretainedReferences];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
         if (cb == nil || enc == nil) {
@@ -179,11 +182,22 @@ static mem_status metal_score(void *state, void *snap, const float *query, uint6
         [enc setBuffer:ms.matrix offset:0 atIndex:0];
         [enc setBuffer:s.queryBuf offset:0 atIndex:1];
         [enc setBuffer:ms.scores offset:0 atIndex:2];
-        [enc setBytes:&p length:sizeof p atIndex:3];
-        NSUInteger groups = (p.rows + kSimdgroupsPerThreadgroup - 1) / kSimdgroupsPerThreadgroup;
-        [enc dispatchThreadgroups:MTLSizeMake(groups, 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(kSimdgroupsPerThreadgroup * kThreadsPerSimdgroup, 1,
-                                              1)];
+        /* One dispatch per range, one command buffer, one wait. */
+        for (uint32_t r = 0; r < nranges; r++) {
+            if (ranges[r].hi == ranges[r].lo) {
+                continue;
+            }
+            DotParams p = {.lo = (uint32_t)ranges[r].lo,
+                           .rows = (uint32_t)(ranges[r].hi - ranges[r].lo),
+                           .dim = ms.dim,
+                           .vec4 = (ms.dim % 4 == 0) ? 1u : 0u};
+            [enc setBytes:&p length:sizeof p atIndex:3];
+            NSUInteger groups =
+                (p.rows + kSimdgroupsPerThreadgroup - 1) / kSimdgroupsPerThreadgroup;
+            [enc dispatchThreadgroups:MTLSizeMake(groups, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(kSimdgroupsPerThreadgroup * kThreadsPerSimdgroup,
+                                                  1, 1)];
+        }
         [enc endEncoding];
         [cb commit];
         uint64_t t1 = now_ns();

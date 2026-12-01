@@ -65,15 +65,36 @@ typedef struct mem_ns_range {
     uint32_t conv_first, conv_count;
 } mem_ns_range;
 
+/* An append-only run of delta rows [lo, hi) for one (namespace,
+ * conversation). Chunk IDs increase across and within runs. */
+typedef struct mem_delta_run {
+    char *ns;   /* tracked allocation holding "ns\0conv\0" */
+    char *conv; /* points into the same allocation */
+    size_t names_alloc;
+    uint64_t lo, hi;
+} mem_delta_run;
+
+#define MEM_DELTA_MIN_ROWS 4096u
+#define MEM_DELTA_MAX_RUNS 1024u
+
+/* Snapshot layout: rows [0, rows) are the immutable base sorted by
+ * (namespace, conversation, chunk_id) with contiguous ranges; rows
+ * [rows, rows + delta_rows) are delta runs appended in commit order;
+ * capacity is cap_rows. Deleted rows are marked in `tomb`. */
 typedef struct mem_snapshot {
-    uint64_t rows;
+    uint64_t rows;       /* base rows */
+    uint64_t delta_rows; /* populated delta rows */
+    uint64_t cap_rows;   /* total row capacity (base + delta) */
     uint32_t dim;
-    float *matrix;
+    float *matrix; /* cap_rows x dim */
     size_t matrix_alloc;
-    float *scores;
+    float *scores; /* cap_rows */
     size_t scores_alloc;
-    int64_t *chunk_ids;
+    int64_t *chunk_ids; /* cap_rows */
     size_t chunk_ids_alloc;
+    uint64_t *tomb; /* cap_rows bits */
+    size_t tomb_alloc;
+    uint64_t tomb_count;
     mem_ns_range *ns;
     uint32_t ns_count;
     size_t ns_alloc;
@@ -82,11 +103,25 @@ typedef struct mem_snapshot {
     size_t conv_alloc;
     char *strings;
     size_t strings_alloc;
+    mem_delta_run *runs; /* MEM_DELTA_MAX_RUNS slots */
+    uint32_t nruns;
+    size_t runs_alloc;
     void *backend_snap[2]; /* per backend slot */
-    size_t total_bytes; /* tracked bytes owned by this snapshot */
+    size_t total_bytes;    /* tracked bytes owned by this snapshot */
 } mem_snapshot;
 
-/* Upper bound on bytes a snapshot with these dimensions needs. */
+static inline bool mem_tomb_get(const mem_snapshot *s, uint64_t row) {
+    return (s->tomb[row >> 6] >> (row & 63)) & 1u;
+}
+
+/* Delta capacity reserved beyond `live` rows when (re)building. */
+static inline uint64_t mem_delta_capacity(uint64_t live) {
+    uint64_t c = live / 8;
+    return c < MEM_DELTA_MIN_ROWS ? MEM_DELTA_MIN_ROWS : c;
+}
+
+/* Upper bound on bytes a snapshot with `rows` live rows (plus its delta
+ * capacity) needs. */
 bool mem_snapshot_estimate(uint64_t rows, uint32_t dim, uint64_t groups, uint64_t string_bytes,
                            size_t *out);
 
@@ -126,18 +161,34 @@ struct mem_db {
     uint64_t dispatches;
     uint64_t gpu_dispatches;
     uint64_t cpu_dispatches;
+    uint64_t compactions;
+    uint64_t delta_publishes;
 };
 
 mem_status mem_schema_open(mem_db *db, const mem_open_options *opts, mem_error *err);
 mem_status mem_snapshot_rebuild(mem_db *db, mem_error *err);
 void mem_snapshot_drop(mem_db *db);
+/* Publishes committed new events as delta rows (compacting or rebuilding
+ * first if capacity is exhausted). On failure the snapshot is dropped
+ * (index dirty) and the caller reports a publication failure. */
+mem_status mem_snapshot_append(mem_db *db, const mem_event_input *events, uint32_t count,
+                               const mem_append_result *res, mem_error *err);
+/* Marks a deleted event's chunks as tombstones (compacting past threshold). */
+mem_status mem_snapshot_tombstone(mem_db *db, const char *ns, const char *conv,
+                                  const int64_t *chunk_ids, uint32_t n, mem_error *err);
+/* Collects the row ranges eligible for a filter into out (capacity
+ * 1 + MEM_DELTA_MAX_RUNS); returns the count and the total rows. */
+uint32_t mem_snapshot_ranges(const mem_snapshot *s, const char *ns, const char *conv,
+                             mem_row_range *out, uint64_t *rows);
 
-/* Top-k selection over scores[lo, hi): best by score desc, chunk id asc. */
+/* Top-k selection over scores in the given ranges, skipping tombstoned
+ * rows: best by score desc, chunk id asc. *live receives the number of
+ * non-tombstoned rows considered. */
 typedef struct mem_topk_item {
     float score;
     int64_t chunk_id;
 } mem_topk_item;
-uint32_t mem_topk(const float *scores, const int64_t *chunk_ids, uint64_t lo, uint64_t hi,
-                  uint32_t k, mem_topk_item *out);
+uint32_t mem_topk(const mem_snapshot *s, const float *scores, const mem_row_range *ranges,
+                  uint32_t nranges, uint32_t k, mem_topk_item *out, uint64_t *live);
 
 #endif

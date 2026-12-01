@@ -160,10 +160,12 @@ func TestResourceLimits(t *testing.T) {
 		t.Fatalf("body limit %d %v", c, m)
 	}
 	// Native budget -> 429, nothing committed.
-	srv, svc := setup(t, 96<<10, 64<<20)
+	// 384 KiB: an empty snapshot reserves ~156 KiB of delta capacity at 4 dims;
+	// 10000 vectors need ~450 KiB.
+	srv, svc := setup(t, 384<<10, 64<<20)
 	var b bytes.Buffer
 	b.WriteString(`{"namespace":"ns","events":[`)
-	for i := 0; i < 3000; i++ {
+	for i := 0; i < 10000; i++ { // service maximum per append
 		if i > 0 {
 			b.WriteString(",")
 		}

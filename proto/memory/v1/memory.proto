@@ -152,6 +152,10 @@ message StatsResponse {
   uint64 cpu_dispatches = 18;
   uint64 db_bytes = 19;
   uint32 abi_version = 20;
+  uint64 delta_rows = 21;
+  uint64 tombstones = 22;
+  uint64 compactions = 23;
+  uint64 delta_publishes = 24;
 }
 
 message BackupRequest {

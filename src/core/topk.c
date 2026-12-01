@@ -34,24 +34,28 @@ static void sift_up(mem_topk_item *h, uint32_t i) {
 
 /* Deterministic exact top-k via a size-k min-heap (root = worst kept).
  * Output sorted best first. */
-uint32_t mem_topk(const float *scores, const int64_t *chunk_ids, uint64_t lo, uint64_t hi,
-                  uint32_t k, mem_topk_item *out) {
+uint32_t mem_topk(const mem_snapshot *s, const float *scores, const mem_row_range *ranges,
+                  uint32_t nranges, uint32_t k, mem_topk_item *out, uint64_t *live) {
     uint32_t n = 0;
-    if (k == 0) {
-        return 0;
-    }
-    for (uint64_t i = lo; i < hi; i++) {
-        mem_topk_item it = {.score = scores[i], .chunk_id = chunk_ids[i]};
-        if (it.score != it.score) { /* NaN cannot win */
-            continue;
-        }
-        if (n < k) {
-            out[n] = it;
-            sift_up(out, n);
-            n++;
-        } else if (worse(&out[0], &it)) {
-            out[0] = it;
-            sift_down(out, n, 0);
+    uint64_t considered = 0;
+    for (uint32_t r = 0; r < nranges && k > 0; r++) {
+        for (uint64_t i = ranges[r].lo; i < ranges[r].hi; i++) {
+            if (s->tomb_count > 0 && mem_tomb_get(s, i)) {
+                continue;
+            }
+            considered++;
+            mem_topk_item it = {.score = scores[i], .chunk_id = s->chunk_ids[i]};
+            if (it.score != it.score) { /* NaN cannot win */
+                continue;
+            }
+            if (n < k) {
+                out[n] = it;
+                sift_up(out, n);
+                n++;
+            } else if (worse(&out[0], &it)) {
+                out[0] = it;
+                sift_down(out, n, 0);
+            }
         }
     }
     /* Heap-sort in place: repeatedly move worst to the end. */
@@ -61,5 +65,6 @@ uint32_t mem_topk(const float *scores, const int64_t *chunk_ids, uint64_t lo, ui
         out[end - 1] = t;
         sift_down(out, end - 1, 0);
     }
+    *live = considered;
     return n;
 }

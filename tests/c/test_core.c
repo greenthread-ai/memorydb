@@ -610,10 +610,11 @@ static void test_publish_failure_never_stale(void) {
 
 static void test_budget(void) {
     mem_error err = {{0}};
-    /* 128 KiB budget: 16-dim vectors are 64 B; 16 KiB pages dominate. */
-    mem_db *db = open_db("budget.db", 0, 128 * 1024);
+    /* 1 MiB budget. An empty snapshot already reserves delta capacity
+     * (4096 rows) and run slots, about 350 KiB at 16 dims. */
+    enum { BUDGET = 1024 * 1024, N = 2500 };
+    mem_db *db = open_db("budget.db", 0, BUDGET);
     CHECK(db != NULL);
-    enum { N = 400 };
     static ev_builder evs[N];
     static mem_event_input batch[N];
     static mem_append_result rs[N];
@@ -623,12 +624,12 @@ static void test_budget(void) {
         build_event(&evs[i], "ns", "c", ids[i], i, "budget test text", 8, (uint64_t)i);
         batch[i] = evs[i].e;
     }
-    /* 3200 vectors x 64 B = 200 KiB matrix alone > 128 KiB budget. */
+    /* 20000 vectors x 64 B = 1.25 MiB matrix alone > 1 MiB budget. */
     CHECK_ST(mem_append(db, batch, N, rs, &err), MEM_ERR_RESOURCE);
     mem_stats_out s = {.struct_size = sizeof s};
     CHECK_ST(mem_stats(db, &s, &err), MEM_OK);
     CHECK(s.events == 0 && !s.index_dirty);
-    CHECK(s.native_bytes_peak <= 128 * 1024);
+    CHECK(s.native_bytes_peak <= BUDGET);
     /* A small batch fits. */
     CHECK_ST(mem_append(db, batch, 10, rs, &err), MEM_OK);
     CHECK_ST(mem_stats(db, &s, &err), MEM_OK);

@@ -383,20 +383,35 @@ static mem_status insert_event(mem_db *db, stmts *s, const mem_event_input *e,
     return MEM_OK;
 }
 
-static mem_status publish(mem_db *db, mem_error *err) {
+/* Publication helpers. Data is already committed when these run; any
+ * failure leaves the index dirty (rebuilt from SQLite before the next
+ * successful search) and is reported as UNAVAILABLE "committed; ...". */
+static mem_status publish_failed(mem_db *db, mem_error *err, const char *why) {
+    mem_snapshot_drop(db);
+    return mem_fail(err, MEM_ERR_UNAVAILABLE,
+                    "committed; snapshot publication failed, index dirty: %s", why);
+}
+
+static mem_status publish_append(mem_db *db, const mem_event_input *events, uint32_t count,
+                                 const mem_append_result *res, mem_error *err) {
     if (HOOK(db, MEM_DEBUG_FAIL_PUBLISH_ONCE)) {
         db->debug_flags &= ~MEM_DEBUG_FAIL_PUBLISH_ONCE;
-        mem_snapshot_drop(db);
-        return mem_fail(err, MEM_ERR_UNAVAILABLE,
-                        "committed; snapshot publication failed (test hook); index dirty");
+        return publish_failed(db, err, "test hook");
     }
     mem_error tmp = {{0}};
-    mem_status st = mem_snapshot_rebuild(db, &tmp);
-    if (st != MEM_OK) {
-        return mem_fail(err, MEM_ERR_UNAVAILABLE,
-                        "committed; snapshot publication failed, index dirty: %s", tmp.message);
+    mem_status st = mem_snapshot_append(db, events, count, res, &tmp);
+    return st == MEM_OK ? MEM_OK : publish_failed(db, err, tmp.message);
+}
+
+static mem_status publish_delete(mem_db *db, const char *ns, const char *conv,
+                                 const int64_t *ids, uint32_t n, mem_error *err) {
+    if (HOOK(db, MEM_DEBUG_FAIL_PUBLISH_ONCE)) {
+        db->debug_flags &= ~MEM_DEBUG_FAIL_PUBLISH_ONCE;
+        return publish_failed(db, err, "test hook");
     }
-    return MEM_OK;
+    mem_error tmp = {{0}};
+    mem_status st = mem_snapshot_tombstone(db, ns, conv, ids, n, &tmp);
+    return st == MEM_OK ? MEM_OK : publish_failed(db, err, tmp.message);
 }
 
 static mem_status append_locked(mem_db *db, const mem_event_input *events, uint32_t count,
@@ -496,7 +511,7 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
         if (db->snap == NULL) {
             cur_rows = (uint64_t)count_vectors(db);
         } else {
-            cur_rows = db->snap->rows;
+            cur_rows = db->snap->rows + db->snap->delta_rows - db->snap->tomb_count;
         }
         size_t est = 0;
         uint64_t other = db->alloc.current - (db->snap ? db->snap->total_bytes : 0) -
@@ -526,8 +541,13 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
     mem_tfree(&db->alloc, le, scratch_bytes);
     norm = NULL;
     le = NULL;
-    if (new_rows > 0 || db->dirty) {
-        st = publish(db, err);
+    if (new_rows > 0) {
+        st = publish_append(db, events, count, out, err);
+    } else if (db->dirty) {
+        mem_error tmp = {{0}};
+        if (mem_snapshot_rebuild(db, &tmp) != MEM_OK) {
+            st = publish_failed(db, err, tmp.message);
+        }
     }
 
 done:
@@ -552,31 +572,6 @@ mem_status mem_append(mem_db *db, const mem_event_input *events, uint32_t count,
 }
 
 /* ---------------------------------------------------------------- search */
-
-static const mem_ns_range *find_ns(const mem_snapshot *s, const char *ns) {
-    uint32_t lo = 0, hi = s->ns_count;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        int c = strcmp(s->ns[mid].name, ns);
-        if (c == 0) return &s->ns[mid];
-        if (c < 0) lo = mid + 1;
-        else hi = mid;
-    }
-    return NULL;
-}
-
-static const mem_conv_range *find_conv(const mem_snapshot *s, const mem_ns_range *r,
-                                       const char *cv) {
-    uint32_t lo = r->conv_first, hi = r->conv_first + r->conv_count;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        int c = strcmp(s->conv[mid].name, cv);
-        if (c == 0) return &s->conv[mid];
-        if (c < 0) lo = mid + 1;
-        else hi = mid;
-    }
-    return NULL;
-}
 
 typedef struct hit_row {
     int64_t chunk_id, event_pk, ordinal, created;
@@ -688,33 +683,22 @@ static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_r
         tm.rebuild_ns = mem_now_ns() - r0;
     }
     const mem_snapshot *s = db->snap;
-    uint64_t lo = 0, hi = 0;
-    const mem_ns_range *nr = find_ns(s, req->namespace_);
-    if (nr != NULL) {
-        if (req->conversation_id != NULL) {
-            const mem_conv_range *cr = find_conv(s, nr, req->conversation_id);
-            if (cr != NULL) {
-                lo = cr->lo;
-                hi = cr->hi;
-            }
-        } else {
-            lo = nr->lo;
-            hi = nr->hi;
-        }
-    }
+    mem_row_range ranges[1 + MEM_DELTA_MAX_RUNS];
+    uint64_t scan = 0, live = 0;
+    uint32_t nranges = mem_snapshot_ranges(s, req->namespace_, req->conversation_id, ranges, &scan);
     mem_topk_item items[MEM_MAX_TOP_K];
     uint32_t n = 0;
     uint32_t slot = 0;
-    if (db->nslots > 1 && hi - lo < db->auto_gpu_min_rows) {
+    if (db->nslots > 1 && scan < db->auto_gpu_min_rows) {
         slot = 1;
     }
     const struct mem_backend_slot *b = &db->slots[slot];
-    if (hi > lo) {
+    if (scan > 0) {
         uint64_t s0 = mem_now_ns();
         mem_backend_timing bt = {0};
         char msg[200] = {0};
-        mem_status st = b->ops->score(b->state, s->backend_snap[slot], q, lo, hi, &bt, msg,
-                                      sizeof msg);
+        mem_status st = b->ops->score(b->state, s->backend_snap[slot], q, ranges, nranges, &bt,
+                                      msg, sizeof msg);
         db->dispatches++;
         if (st != MEM_OK) {
             return mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, msg);
@@ -726,7 +710,7 @@ static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_r
         }
         tm.gpu_ns = bt.gpu_ns;
         uint64_t s1 = mem_now_ns();
-        n = mem_topk(s->scores, s->chunk_ids, lo, hi, req->top_k, items);
+        n = mem_topk(s, s->scores, ranges, nranges, req->top_k, items, &live);
         uint64_t s2 = mem_now_ns();
         tm.score_ns = s1 - s0;
         tm.dispatch_ns = bt.dispatch_ns;
@@ -739,7 +723,7 @@ static mem_status search_locked(mem_db *db, const mem_search_request *req, mem_r
         return st;
     }
     db->searches++;
-    (*out)->eligible = hi - lo;
+    (*out)->eligible = live;
     tm.hydrate_ns = mem_now_ns() - h0;
     tm.total_ns = mem_now_ns() - t0;
     (*out)->timings = tm;
@@ -785,9 +769,14 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
     if (rc != SQLITE_OK) {
         return mem_fail(err, mem_sqlite_status(rc), "begin: %s", sqlite3_errmsg(db->sql));
     }
-    rc = sqlite3_prepare_v2(db->sql, "SELECT pk FROM events WHERE namespace = ? AND event_id = ?",
+    rc = sqlite3_prepare_v2(db->sql,
+                            "SELECT pk, conversation_id FROM events WHERE namespace = ? AND "
+                            "event_id = ?",
                             -1, &st, NULL);
     int64_t pk = 0;
+    char conv[MEM_MAX_ID_BYTES + 1] = {0};
+    int64_t *ids = NULL;
+    uint32_t nids = 0;
     if (rc == SQLITE_OK) {
         sqlite3_bind_text(st, 1, ns, -1, SQLITE_STATIC);
         sqlite3_bind_text(st, 2, event_id, -1, SQLITE_STATIC);
@@ -795,6 +784,7 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
     }
     if (rc == SQLITE_ROW) {
         pk = sqlite3_column_int64(st, 0);
+        snprintf(conv, sizeof conv, "%s", (const char *)sqlite3_column_text(st, 1));
     } else if (rc == SQLITE_DONE) {
         out = mem_fail(err, MEM_ERR_NOT_FOUND, "event not found");
     } else {
@@ -802,6 +792,27 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
     }
     sqlite3_finalize(st);
     st = NULL;
+    /* Chunk IDs to tombstone after commit (vectors only: chunks without an
+     * embedding are not in the snapshot). */
+    if (out == MEM_OK) {
+        ids = malloc(MEM_MAX_CHUNKS_PER_EVENT * sizeof *ids);
+        rc = ids ? sqlite3_prepare_v2(db->sql,
+                                      "SELECT c.id FROM chunks c JOIN embeddings m ON m.chunk_id "
+                                      "= c.id WHERE c.event_pk = ? ORDER BY c.id",
+                                      -1, &st, NULL)
+                 : SQLITE_NOMEM;
+        if (rc == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, pk);
+            while ((rc = sqlite3_step(st)) == SQLITE_ROW && nids < MEM_MAX_CHUNKS_PER_EVENT) {
+                ids[nids++] = sqlite3_column_int64(st, 0);
+            }
+        }
+        if (rc != SQLITE_DONE) {
+            out = mem_fail(err, MEM_ERR_IO, "lookup chunks: %s", sqlite3_errmsg(db->sql));
+        }
+        sqlite3_finalize(st);
+        st = NULL;
+    }
     static const char *const dels[] = {
         "DELETE FROM embeddings WHERE chunk_id IN (SELECT id FROM chunks WHERE event_pk = ?)",
         "DELETE FROM chunks WHERE event_pk = ?",
@@ -821,14 +832,18 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
     }
     if (out != MEM_OK) {
         sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
+        free(ids);
         return out;
     }
     rc = sqlite3_exec(db->sql, "COMMIT", NULL, NULL, NULL);
     if (rc != SQLITE_OK) {
         sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
+        free(ids);
         return mem_fail(err, mem_sqlite_status(rc), "commit: %s", sqlite3_errmsg(db->sql));
     }
-    return publish(db, err);
+    out = publish_delete(db, ns, conv, ids, nids, err);
+    free(ids);
+    return out;
 }
 
 mem_status mem_delete(mem_db *db, const char *namespace_, const char *event_id,
@@ -887,6 +902,10 @@ mem_status mem_stats(mem_db *db, mem_stats_out *out, mem_error *err) {
             .backend_dispatches = db->dispatches,
             .gpu_dispatches = db->gpu_dispatches,
             .cpu_dispatches = db->cpu_dispatches,
+            .delta_rows = db->snap ? db->snap->delta_rows : 0,
+            .tombstones = db->snap ? db->snap->tomb_count : 0,
+            .compactions = db->compactions,
+            .delta_publishes = db->delta_publishes,
             .db_bytes = (uint64_t)(pages * psize),
         };
         snprintf(out->profile_id, sizeof out->profile_id, "%s",

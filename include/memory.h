@@ -9,10 +9,17 @@
  *   - mem_db handles are process-local and must not be shared across fork().
  *
  * Threading
- *   - A mem_db handle may be used from multiple threads. In V0 every public
- *     call on a handle is serialized by one internal mutex (the only lock;
- *     lock order is therefore trivial). Calls are synchronous: native and GPU
+ *   - A mem_db handle may be used from multiple threads. Every public call
+ *     on a handle is serialized by one internal mutex (the only lock; lock
+ *     order is therefore trivial). Calls are synchronous: native and GPU
  *     work completes before the call returns.
+ *
+ * Publication
+ *   - Appends and deletes publish incrementally: new vectors go to an
+ *     append-only delta segment and deletes become tombstones; a threshold
+ *     triggers an in-memory compaction (or a rebuild from SQLite if the
+ *     transient copy would exceed the budget). Search results are identical
+ *     to a full rebuild.
  *
  * Units
  *   - Byte offsets are into the exact original UTF-8 event text.
@@ -37,7 +44,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 1u
+#define MEM_ABI_VERSION 2u /* 2: mem_stats_out delta/tombstone/compaction counters */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -102,6 +109,7 @@ typedef struct mem_open_options {
 /* Test hooks (only honoured when built with MEM_ENABLE_TEST_HOOKS). */
 #define MEM_DEBUG_CRASH_BEFORE_COMMIT 0x1u /* _exit(77) mid-transaction */
 #define MEM_DEBUG_FAIL_PUBLISH_ONCE 0x2u   /* next snapshot publication fails */
+#define MEM_DEBUG_CRASH_IN_COMPACTION 0x4u /* _exit(78) midway through a compaction */
 
 typedef struct mem_chunk_input {
     uint32_t byte_start;      /* inclusive, on a UTF-8 boundary */
@@ -200,6 +208,10 @@ typedef struct mem_stats_out {
     uint64_t gpu_dispatches;  /* GPU command buffers that completed successfully */
     uint64_t cpu_dispatches;  /* CPU-backend scoring calls */
     uint64_t db_bytes;        /* main database file size (excl. WAL) */
+    uint64_t delta_rows;      /* vectors in the append-only delta segment */
+    uint64_t tombstones;      /* deleted vectors masked until compaction */
+    uint64_t compactions;     /* in-memory base+delta merges */
+    uint64_t delta_publishes; /* writes published incrementally (no rebuild) */
 } mem_stats_out;
 
 typedef struct mem_db mem_db;

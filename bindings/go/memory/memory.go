@@ -554,6 +554,8 @@ type Stats struct {
 	NativeAllocs, SnapshotRebuilds, Searches   uint64
 	BackendDispatches, GPUDispatches           uint64
 	CPUDispatches, DBBytes                     uint64
+	DeltaRows, Tombstones, Compactions         uint64
+	DeltaPublishes                             uint64
 }
 
 // Stats returns engine counters.
@@ -589,6 +591,10 @@ func (d *DB) Stats() (*Stats, error) {
 		GPUDispatches:     uint64(s.gpu_dispatches),
 		CPUDispatches:     uint64(s.cpu_dispatches),
 		DBBytes:           uint64(s.db_bytes),
+		DeltaRows:         uint64(s.delta_rows),
+		Tombstones:        uint64(s.tombstones),
+		Compactions:       uint64(s.compactions),
+		DeltaPublishes:    uint64(s.delta_publishes),
 	}, nil
 }
 

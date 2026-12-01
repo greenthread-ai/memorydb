@@ -428,7 +428,8 @@ func (s *Service) Stats(ctx context.Context, _ *pb.StatsRequest) (resp *pb.Stats
 		NativeBytesPeak: st.NativeBytesPeak, NativeBytesBudget: st.NativeBudget, NativeAllocs: st.NativeAllocs,
 		SnapshotRebuilds: st.SnapshotRebuilds, Searches: st.Searches, BackendDispatches: st.BackendDispatches,
 		GpuDispatches: st.GPUDispatches, CpuDispatches: st.CPUDispatches, DbBytes: st.DBBytes,
-		AbiVersion: memory.ABIVersion()}, nil
+		AbiVersion: memory.ABIVersion(), DeltaRows: st.DeltaRows, Tombstones: st.Tombstones,
+		Compactions: st.Compactions, DeltaPublishes: st.DeltaPublishes}, nil
 }
 
 // Backup writes a snapshot into the configured backup directory. Clients

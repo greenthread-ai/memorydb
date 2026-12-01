@@ -1037,6 +1037,10 @@ type StatsResponse struct {
 	CpuDispatches     uint64                 `protobuf:"varint,18,opt,name=cpu_dispatches,json=cpuDispatches,proto3" json:"cpu_dispatches,omitempty"`
 	DbBytes           uint64                 `protobuf:"varint,19,opt,name=db_bytes,json=dbBytes,proto3" json:"db_bytes,omitempty"`
 	AbiVersion        uint32                 `protobuf:"varint,20,opt,name=abi_version,json=abiVersion,proto3" json:"abi_version,omitempty"`
+	DeltaRows         uint64                 `protobuf:"varint,21,opt,name=delta_rows,json=deltaRows,proto3" json:"delta_rows,omitempty"`
+	Tombstones        uint64                 `protobuf:"varint,22,opt,name=tombstones,proto3" json:"tombstones,omitempty"`
+	Compactions       uint64                 `protobuf:"varint,23,opt,name=compactions,proto3" json:"compactions,omitempty"`
+	DeltaPublishes    uint64                 `protobuf:"varint,24,opt,name=delta_publishes,json=deltaPublishes,proto3" json:"delta_publishes,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1207,6 +1211,34 @@ func (x *StatsResponse) GetDbBytes() uint64 {
 func (x *StatsResponse) GetAbiVersion() uint32 {
 	if x != nil {
 		return x.AbiVersion
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetDeltaRows() uint64 {
+	if x != nil {
+		return x.DeltaRows
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetTombstones() uint64 {
+	if x != nil {
+		return x.Tombstones
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetCompactions() uint64 {
+	if x != nil {
+		return x.Compactions
+	}
+	return 0
+}
+
+func (x *StatsResponse) GetDeltaPublishes() uint64 {
+	if x != nil {
+		return x.DeltaPublishes
 	}
 	return 0
 }
@@ -1455,7 +1487,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x19\n" +
 	"\bevent_id\x18\x03 \x01(\tR\aeventId\"\x15\n" +
 	"\x13DeleteEventResponse\"\x0e\n" +
-	"\fStatsRequest\"\xb9\x05\n" +
+	"\fStatsRequest\"\xc3\x06\n" +
 	"\rStatsResponse\x12\x16\n" +
 	"\x06events\x18\x01 \x01(\x04R\x06events\x12\x16\n" +
 	"\x06chunks\x18\x02 \x01(\x04R\x06chunks\x12\x18\n" +
@@ -1480,7 +1512,14 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\x0ecpu_dispatches\x18\x12 \x01(\x04R\rcpuDispatches\x12\x19\n" +
 	"\bdb_bytes\x18\x13 \x01(\x04R\adbBytes\x12\x1f\n" +
 	"\vabi_version\x18\x14 \x01(\rR\n" +
-	"abiVersion\".\n" +
+	"abiVersion\x12\x1d\n" +
+	"\n" +
+	"delta_rows\x18\x15 \x01(\x04R\tdeltaRows\x12\x1e\n" +
+	"\n" +
+	"tombstones\x18\x16 \x01(\x04R\n" +
+	"tombstones\x12 \n" +
+	"\vcompactions\x18\x17 \x01(\x04R\vcompactions\x12'\n" +
+	"\x0fdelta_publishes\x18\x18 \x01(\x04R\x0edeltaPublishes\".\n" +
 	"\rBackupRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\"-\n" +

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -148,13 +149,14 @@ func TestValidation(t *testing.T) {
 
 func TestBudgetAndBackupAndClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "b.db")
-	db, err := Open(Options{Path: path, Backend: BackendCPU, Profile: testProfile(), MaxNativeBytes: 64 << 10})
+	// 512 KiB: an empty snapshot reserves ~220 KiB of delta capacity at 8 dims.
+	db, err := Open(Options{Path: path, Backend: BackendCPU, Profile: testProfile(), MaxNativeBytes: 512 << 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var evs []Event
-	for i := 0; i < 2000; i++ {
-		e := event("ns", "e"+string(rune('a'+i%26))+string(rune('a'+i/26%26))+string(rune('a'+i/676)), i)
+	for i := 0; i < 10000; i++ { // 20000 vectors: well over the budget
+		e := event("ns", fmt.Sprintf("e%d", i), i)
 		evs = append(evs, e)
 	}
 	if _, err := db.Append(evs); StatusOf(err) != StatusResource {
