@@ -17,7 +17,7 @@ Then re-benchmark on the M2, including an opt-in large synthetic tier to give Me
 - filtering happens before scoring;
 - loopback only.
 
-The GPU batched-dispatch optimisation (coalescing concurrent queries into one Metal dispatch) is **not** part of V0.1. It is the single optimisation cycle the gates allow, to be decided after these measurements.
+**Phase 5 (added 2026-12-01, user decision):** after the V0.1 measurements, the report recommended the batched-scoring cycle. The user chose to run it as the single optimisation cycle the gates allow, rather than re-scope the Phase 2 throughput criterion. The Phase 2 criterion stays exactly as written; Phase 5 has to meet it on the same 64K×384 corpus.
 
 ## Constraints
 
@@ -88,6 +88,20 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
   - It gives an explicit recommendation on whether the batched-GPU optimisation cycle is worth doing.
 - [x] The README documents the Python SDK, the demo, `bench-agents` and `bench-large`.
 
+### Phase 5 — Batched scoring (the single optimisation cycle)
+- [ ] Concurrent searches that pin the same snapshot generation with compatible row ranges are **coalesced** into one backend submission. Ranges are compatible when they have the same starts and differ only in how far delta runs have grown.
+  - The submission reads the matrix once for up to 16 queries.
+  - CPU: blocked scoring that streams each row block once and reuses it from cache for every query in the batch.
+  - Metal: one dispatch that computes all queries per row.
+- [ ] Batching never waits for a timer and adds no latency when idle. A query batches only when all scoring lanes are busy; otherwise it runs immediately.
+  - Lanes: CPU 2, Metal 1. Each query keeps its own filter, top-k and tombstone handling.
+  - `mem_open_options.batch_max` (default 16; 1 disables) allows an A/B comparison within one build.
+- [ ] Results are identical to unbatched scoring: per-query top-k equals the scalar reference (tie-aware, score error ≤ 1e-4) under concurrent load on cpu, metal and auto. `make test`, `sanitize`, `tsan` and `test-metal` pass.
+- [ ] Stats report the number of backend submissions and the number of queries that shared one. GPU and CPU dispatch counters keep counting queries, so existing gate checks stay valid.
+- [ ] Measured with the same harnesses and datasets as Phase 4 (`make bench` concurrency section, `bench-agents`, `bench-large`), with batching on vs off in the same build.
+  - The Phase 2 criterion (≥ 2.5× 4-client CPU throughput at 64K×384) is re-evaluated against these numbers.
+  - `docs/decision.md` is regenerated with the unchanged gates.
+
 ## Verify
 
 ```sh
@@ -103,6 +117,7 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
 - [ ] Phase 2 — Concurrent searches: pinned generations, per-search buffers, read-connection pool, stress test, ≥ 2.5× 4-client CPU throughput
 - [x] Phase 3 — Python stdlib SDK + tests, multi-agent demo, `make bench-agents`
 - [x] Phase 4 — Clean-machine re-benchmark (matrix, large tier, agents, real), `make report` with unchanged gates, README
+- [ ] Phase 5 — Batched scoring: coalesce concurrent queries into one CPU-blocked / Metal submission, parity, A/B measurement, re-evaluate Phase 2 criterion, regenerate decision
 
 ### Notes
 
