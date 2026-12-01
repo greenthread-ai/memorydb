@@ -59,12 +59,12 @@ The GPU batched-dispatch optimisation (coalescing concurrent queries into one Me
 - [ ] **NOT MET (memory-bandwidth bound; see Notes).** Measured: CPU search throughput at 4 concurrent clients is **≥ 2.5×** single-client throughput at 64K×384. The sustained 4-client p95 is reported against V0 (59 ms CPU / 68 ms Metal at 256K×384).
 
 ### Phase 3 — Python agent SDK, multi-agent demo, agent benchmark
-- [ ] `sdk/python/memorydb/` is a stdlib-only HTTP client:
+- [x] `sdk/python/memorydb/` is a stdlib-only HTTP client:
   - `MemoryClient(url)` with `remember(...)`, `recall(text=… | vector=…, k, conversation=…)`, `forget(event_id)`, `stats()`, `health()`;
   - typed exceptions mapped from the HTTP error codes;
   - request IDs, timeouts, and retries that rely on idempotent replay (identical retry → same IDs);
   - type hints and docstrings.
-- [ ] `sdk/python/tests` (stdlib `unittest`) run against a real `memoryd` started by the test harness. `make sdk-test` passes and fails clearly if `python3` is missing.
+- [x] `sdk/python/tests` (stdlib `unittest`) run against a real `memoryd` started by the test harness. `make sdk-test` passes and fails clearly if `python3` is missing.
 - [ ] `examples/agents/` demo, runnable with one documented command:
   - N agent processes share one `memoryd`, each with a private namespace and a shared team namespace;
   - agent A remembers, a separate agent B recalls it;
@@ -129,7 +129,19 @@ make bench && make bench-large && make bench-agents && make bench-real && make r
   - Meeting 2.5× at 64K would need fewer bytes per query, e.g. FP16/int8 vectors, which V0/V0.1 scope excludes as quantization. **The user should decide:** accept the bandwidth ceiling as the finding, or re-scope (e.g. measure scaling at a cache-resident size, or allow FP16 as an experiment).
 - **Sustained 4-client p95** (spec asks to report vs V0 59/68 ms at 256K×384): `make bench`'s sustained section will record it in Phase 4. At 4 clients in this run, p95 is cpu 28.8 ms and metal 29.8 ms at 256K, down from V0's 59/68 ms because searches no longer queue behind one lock.
 - **Remaining known O(N) path:** `mem_stats` (`/readyz`, `/v1/stats`) runs `count(*)` over three tables. Give `/readyz` a cheap probe before the agent benchmark.
-- **Next step:**
-  1. Ask the user about the Phase 2 throughput criterion.
-  2. Meanwhile start Phase 3: the Python stdlib SDK in `sdk/python/memorydb` (`MemoryClient` over HTTP JSON, typed errors, retries via idempotent replay), its unittest suite against a real `memoryd`, and `make sdk-test`.
-  3. Then the `examples/agents` demo and `bench/agents`.
+- **Phase 3 SDK done (3726647):** `sdk/python/memorydb`.
+  - `MemoryClient`: remember, remember_many, recall (text or vector), forget, stats, health, ready.
+  - `chunk()` converts character offsets to UTF-8 byte offsets.
+  - Typed errors per HTTP status.
+  - Retries on connection errors, 429 and 503, with one request ID per call and `created_at_ms` fixed up front so a retried remember is an identical replay.
+  - `memorydb.testing.start_memoryd`/`memoryd()` start a real server on ephemeral loopback ports (reuse it for the demo and `bench/agents`).
+  - `make sdk-test`: 11 tests pass with ResourceWarning as an error; it fails clearly without python3 ≥ 3.10.
+- **Still open:** the Phase 2 throughput criterion needs the user's decision (accept the bandwidth ceiling / re-scope to a cache-resident size / allow an FP16 experiment).
+- **Next step:** `examples/agents`.
+  - `examples/agents/run.sh` (or `make demo-agents`) starts `memoryd` on a temp DB and spawns N agent processes (`python3 agent.py --role writer|reader --ns private-i --team team`).
+  - Writers remember private facts plus team facts with deterministic vectors (hash text → 4–8-d vector, or precomputed).
+  - A separate reader process recalls team facts written by others.
+  - Restart the agents (not the server) and recall again for persistence, then restart the server too.
+  - Check no private namespace leaks. Print PASS/FAIL and exit non-zero on failure.
+  - Then `bench/agents`.
+
