@@ -38,7 +38,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - Lexical: BM25 over FTS5, user text safely quoted (no FTS query-syntax injection).
   - Hybrid: reciprocal rank fusion (k = 60) of the dense and lexical top-N (N = max(50, 5·k)), deterministic tie-break by chunk ID.
   - The C ABI gains the query text and mode, with an ABI version bump.
-- [ ] Exposure and defaults:
+- [x] Exposure and defaults:
   - HTTP, gRPC, Python SDK and MCP `recall` expose `mode`.
   - **Text queries default to `hybrid`**; vector-only queries are `dense`.
   - Results report per-hit dense and lexical ranks/scores.
@@ -128,7 +128,7 @@ make demo-mcp
 
 ## Progress
 
-- [ ] Phase 1 — Hybrid lexical (FTS5/BM25) + dense search with RRF; modes; migration; tests
+- [x] Phase 1 — Hybrid lexical (FTS5/BM25) + dense search with RRF; modes; migration; tests
 - [ ] Phase 2 — Supersede, recency ranking, conversation context window
 - [ ] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
 - [ ] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
@@ -154,11 +154,18 @@ make demo-mcp
   - `tests/c/test_lexical.c` (6,409 checks) is in `make test` and `sanitize`. All suites pass, including tsan and test-metal.
   - Note: BM25 corpus statistics (IDF) are global to the database, not per namespace; only the ranked candidate set is per namespace.
 - **Build fix (same commit):** the Makefile exports `CGO_CFLAGS` with a hash of `include/memory.h`. Go's cache ignored the header change and the binding read hits with the old layout (segfault). Use make targets for Go builds.
-- **Next step: Phase 1 exposure (remaining criterion).**
-  1. Go binding: `SearchRequest.Mode`/`Text` and `Hit.DenseRank`/`LexicalRank`/`DenseScore`/`LexicalScore`, `Timings.Lexical`.
-  2. Proto: `SearchRequest.mode` enum, plus hit fields and the timing.
-  3. Service: text queries default to hybrid; embed the query only for dense/hybrid; vector-only queries are dense; `mode=lexical` with a vector is invalid.
-  4. HTTP/gRPC through the shared service.
-  5. Python SDK `recall(..., mode=)`.
-  6. MCP `recall.mode` (default hybrid).
-  7. Tests at each layer.
+- **Phase 1 exposure done (30ddebc):**
+  - Proto `SearchRequest.mode` is a plain string (dense|lexical|hybrid, friendly for HTTP JSON), plus `query_text` (lexical text beside a precomputed vector) and `SearchResponse.mode`.
+  - Hits carry dense/lexical rank and score; timings carry `lexical_ns`.
+  - Service defaults: text → hybrid, vector → dense (hybrid if `query_text` is given).
+  - Text is embedded only when the mode needs a vector, so **lexical works with no embedding provider**.
+  - MCP `recall.mode` defaults to hybrid; SDK `recall(mode=, query_text=)`.
+  - Tests at every layer; the full suite passes.
+- **Phase 1 complete.**
+- **Next step: Phase 2 (supersede, recency, context).**
+  1. Migration v3: an `events.superseded_by` column (or a `supersedes` table) plus an index.
+  2. Append accepts `supersedes[]` (same namespace; the IDs must exist) and marks them in the same transaction.
+  3. The snapshot or search excludes superseded events by default. Options: a tombstone-like bitmap in the snapshot, or a hydrate-time filter with an over-fetch. A snapshot flag is the exact, cheap choice: treat superseded rows like tombstones unless `include_superseded`.
+  4. Recency: `recency_half_life` applied to final scores in the engine (or the service), plus `created_at`.
+  5. Context window: a native call returning ±n events by ordinal in the same namespace and conversation.
+  6. Plumb through proto, service, SDK and MCP, with tests.
