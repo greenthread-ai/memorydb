@@ -1,8 +1,8 @@
 {
-  "generated_utc": "2026-12-02T01:33:56Z",
+  "generated_utc": "2026-12-02T04:20:33Z",
   "bench_run": "20261201T082448Z-a6ff59c",
-  "real_run": "20261201T093552Z-a6ff59c",
-  "code_sha": "a0c074b",
+  "real_run": "20261202T041210Z-f7a20b8",
+  "code_sha": "f7a20b8",
   "verified_targets": [
     "verify",
     "sanitize",
@@ -85,7 +85,7 @@
       "gate": "product",
       "name": "full text recall reported separately (does embedding swamp gains?)",
       "pass": true,
-      "detail": "query embedding p50 9.01 ms. cpu-neon: full text p50 9.19 ms vs native 0.018 ms; metal: full text p50 9.47 ms vs native 0.198 ms. Embedding swamps the engine at fixture scale; at 64K×768 service level see text rows above"
+      "detail": "query embedding p50 8.19 ms. cpu-neon: full text p50 8.20 ms vs native 0.019 ms; metal: full text p50 8.38 ms vs native 0.192 ms. Embedding swamps the engine at fixture scale; at 64K×768 service level see text rows above"
     },
     {
       "gate": "product",
@@ -109,7 +109,7 @@
       "gate": "quality",
       "name": "real fixture Recall@10 \u003e= 0.8 on every backend, embedding provider and model (real retrieval works)",
       "pass": true,
-      "detail": "llamacpp:bge-small-en-v1.5-q8_0/cpu-neon Recall@1 0.818, @5 1.000, @10 1.000, MRR 0.894 (33 labeled queries, run 20261130T223356Z-86848f4); llamacpp:bge-small-en-v1.5-q8_0/metal Recall@1 0.818, @5 1.000, @10 1.000, MRR 0.894 (33 labeled queries, run 20261130T223356Z-86848f4); llamacpp:nomic-embed-text-v1.5.Q8_0/cpu-neon Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261201T093552Z-a6ff59c); llamacpp:nomic-embed-text-v1.5.Q8_0/metal Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261201T093552Z-a6ff59c); ollama:ollama:nomic-embed-text/cpu-neon Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261130T114756Z-24e47e6); ollama:ollama:nomic-embed-text/metal Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261130T114756Z-24e47e6)"
+      "detail": "llamacpp:bge-small-en-v1.5-q8_0/cpu-neon Recall@1 0.818, @5 1.000, @10 1.000, MRR 0.894 (33 labeled queries, run 20261130T223356Z-86848f4); llamacpp:bge-small-en-v1.5-q8_0/metal Recall@1 0.818, @5 1.000, @10 1.000, MRR 0.894 (33 labeled queries, run 20261130T223356Z-86848f4); llamacpp:nomic-embed-text-v1.5.Q8_0/cpu-neon Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261202T041210Z-f7a20b8); llamacpp:nomic-embed-text-v1.5.Q8_0/metal Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261202T041210Z-f7a20b8); ollama:ollama:nomic-embed-text/cpu-neon Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261130T114756Z-24e47e6); ollama:ollama:nomic-embed-text/metal Recall@1 0.909, @5 1.000, @10 1.000, MRR 0.944 (33 labeled queries, run 20261130T114756Z-24e47e6)"
     }
   ],
   "correctness_pass": true,
@@ -121,7 +121,7 @@
   "provisional": true,
   "qualifiers": [
     "1.5 GiB of swap was already in use when the benchmark started",
-    "Benchmark ran at commit a6ff59c, but engine/service code has changed since (HEAD a0c074b); rerun `make bench`",
+    "Benchmark ran at commit a6ff59c, but engine/service code has changed since (HEAD f7a20b8); rerun `make bench`",
     "Skipped n1048576-d768-ns1: snapshot estimate 3.01 GiB (1048576 x 768 FP32 = 3.22 GB raw) exceeds the native budget 2.00 GiB; not run (re-run with a higher -budget-mib only if available memory allows)",
     "Skipped n1048576-d768-ns10: snapshot estimate 3.01 GiB (1048576 x 768 FP32 = 3.22 GB raw) exceeds the native budget 2.00 GiB; not run (re-run with a higher -budget-mib only if available memory allows)"
   ],

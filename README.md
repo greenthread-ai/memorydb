@@ -234,7 +234,7 @@ scripts/rerank-server.sh start    # llama-server --reranking on 127.0.0.1:8095 w
 eval "$(scripts/rerank-server.sh env)"   # MEMORY_RERANK_PROVIDER=llamacpp, URL, model, revision
 ```
 
-Reranking 30 candidates took about 2.4 s at p50 on the M2 Air in the evaluation. Turn it on when ranking quality matters more than latency.
+Reranking 30 candidates took about 2.1–2.4 s at p50 on the M2 Air across the two evaluation runs. Turn it on when ranking quality matters more than latency.
 
 ## Securing MemoryDB
 
@@ -316,11 +316,13 @@ MEMORY_AUTH_FILE=… MEMORY_TLS_CERT=/path/cert.pem MEMORY_TLS_KEY=/path/key.pem
 
 | variant | session R@1 | session R@5 | turn R@1 | `fixtures/real` R@10 | p50 |
 |---|---|---|---|---|---|
-| dense | 0.850 | 1.000 | 0.433 | 1.000 | 14 ms |
+| dense | 0.850 | 1.000 | 0.433 | 1.000 | 16 ms |
 | lexical | 0.867 | 0.933 | 0.417 | 0.667 | 13 ms |
-| hybrid | 0.917 | 1.000 | 0.550 | 0.848 | 24 ms |
-| hybrid + rerank | 0.967 | 1.000 | 0.417 | 1.000 | 2.4 s |
-| hybrid + rerank + recency | 0.967 | 1.000 | 0.450 | 1.000 | 2.5 s |
+| hybrid | 0.917 | 1.000 | 0.550 | 0.848 | 23 ms |
+| hybrid + rerank | 0.967 | 1.000 | 0.417 | 1.000 | 2.1 s |
+| hybrid + rerank + recency | 0.967 | 1.000 | 0.450 | 1.000 | 2.2 s |
+
+The final verification re-run (`bench/results/20261202T041213Z-f7a20b8-longmem`, at code f7a20b8) reproduced every quality number of the first run (`…011102Z-a0c074b-longmem`) exactly; only latencies moved. The p50 column is from the re-run.
 
 - **H1 met, but only at the ceiling:** hybrid R@5 ≥ dense, and both are 1.0.
 - **H2 met:** reranking improves session R@1.
