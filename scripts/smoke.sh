@@ -1,6 +1,7 @@
 #!/bin/sh
 # End-to-end smoke test of the real binaries: memoryd over HTTP, SIGTERM
-# drain, memoryctl against the same database, loopback enforcement.
+# drain, memoryctl against the same database, insecure notice and the
+# MEMORY_REQUIRE_SECURE gate.
 set -eu
 BIN=${BIN:-bin}
 TMP=$(mktemp -d)
@@ -10,17 +11,18 @@ export MEMORY_BACKEND=${MEMORY_BACKEND:-auto}
 
 fail() { echo "smoke: FAIL: $*" >&2; cat "$TMP/log" >&2 2>/dev/null || true; exit 1; }
 
-# Non-loopback listeners are rejected.
-if MEMORY_HTTP_ADDR=0.0.0.0:18080 "$BIN/memoryd" 2>"$TMP/err"; then fail "non-loopback accepted"; fi
+# With MEMORY_REQUIRE_SECURE, non-loopback listeners need auth+TLS.
+if MEMORY_REQUIRE_SECURE=1 MEMORY_HTTP_ADDR=0.0.0.0:18080 "$BIN/memoryd" 2>"$TMP/err" >/dev/null; then fail "non-loopback accepted under MEMORY_REQUIRE_SECURE"; fi
 grep -q non-loopback "$TMP/err" || fail "missing non-loopback message"
 
-"$BIN/memoryd" 2>"$TMP/log" &
+"$BIN/memoryd" 2>"$TMP/log" >"$TMP/out" &
 PID=$!
 i=0
 while ! grep -q '"msg":"listening"' "$TMP/log"; do
   i=$((i+1)); [ $i -lt 100 ] || fail "memoryd did not start"; sleep 0.1
 done
 HTTP=$(sed -n 's/.*"msg":"listening","http":"\([^"]*\)".*/\1/p' "$TMP/log")
+grep -q "INSECURE" "$TMP/out" || fail "missing insecure startup notice on stdout"
 curl -sf "http://$HTTP/healthz" >/dev/null || fail healthz
 curl -sf "http://$HTTP/readyz" >/dev/null || fail readyz
 curl -sf -X POST "http://$HTTP/v1/events" -d '{"namespace":"ns","events":[{"event_id":"e1","conversation_id":"c","role":"user","text":"smoke test","created_at_ms":1,"chunks":[{"byte_start":0,"byte_end":5,"token_count":1,"vector":[1,0,0,0]}]}]}' >/dev/null || fail append

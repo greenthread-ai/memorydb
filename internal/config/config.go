@@ -45,14 +45,55 @@ type Config struct {
 
 	// AuthFile enables bearer-token auth (JSON token file, see internal/auth).
 	AuthFile string
-	// TLSCert/TLSKey enable TLS on both listeners. Non-loopback listen
-	// addresses are accepted only with AuthFile and TLS configured.
+	// TLSCert/TLSKey enable TLS on both listeners.
 	TLSCert string
 	TLSKey  string
+	// RequireSecure (MEMORY_REQUIRE_SECURE=1) rejects non-loopback listen
+	// addresses unless AuthFile and TLS are configured. Off by default:
+	// memoryd starts insecure and says so on stdout (SecurityNotice).
+	RequireSecure bool
 }
 
 // TLS reports whether TLS is configured.
 func (c *Config) TLS() bool { return c.TLSCert != "" && c.TLSKey != "" }
+
+// SecurityNotice returns the lines memoryd prints to stdout at startup when
+// it runs without authentication or TLS; nil when both are configured.
+func (c *Config) SecurityNotice() []string {
+	auth, tls := c.AuthFile != "", c.TLS()
+	if auth && tls {
+		return nil
+	}
+	var missing []string
+	if !auth {
+		missing = append(missing, "authentication (MEMORY_AUTH_FILE)")
+	}
+	if !tls {
+		missing = append(missing, "TLS (MEMORY_TLS_CERT/MEMORY_TLS_KEY)")
+	}
+	lines := []string{"memoryd: INSECURE: running without " + strings.Join(missing, " and ") + "."}
+	var exposed []string
+	for _, a := range []string{c.HTTPAddr, c.GRPCAddr} {
+		if CheckLoopback(a) != nil {
+			exposed = append(exposed, a)
+		}
+	}
+	if len(exposed) > 0 {
+		var risks []string
+		if !auth {
+			risks = append(risks, "anyone who can reach it can read and write every memory")
+		}
+		if !tls {
+			risks = append(risks, "traffic (including any tokens) is unencrypted")
+		}
+		lines = append(lines, "memoryd: WARNING: listening beyond loopback on "+strings.Join(exposed, ", ")+
+			": "+strings.Join(risks, "; ")+".")
+	} else {
+		lines = append(lines, "memoryd: listening on loopback only; fine for local use.")
+	}
+	lines = append(lines, "memoryd: auth and TLS are essential for distributed or production deployments; see README \"Securing MemoryDB\".")
+	return lines
+}
 
 // isAddrSyntaxOK reports whether addr is a well-formed host:port.
 func isAddrSyntaxOK(addr string) bool {
@@ -143,12 +184,19 @@ func LoadFrom(get Getenv) (*Config, error) {
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		errs = append(errs, "MEMORY_TLS_CERT and MEMORY_TLS_KEY must be set together")
 	}
+	switch v := str("MEMORY_REQUIRE_SECURE", ""); v {
+	case "", "0", "false":
+	case "1", "true":
+		c.RequireSecure = true
+	default:
+		errs = append(errs, "MEMORY_REQUIRE_SECURE: want 1|true|0|false, got "+strconv.Quote(v))
+	}
 	secure := c.AuthFile != "" && c.TLS()
 	for _, kv := range [][2]string{{"MEMORY_HTTP_ADDR", c.HTTPAddr}, {"MEMORY_GRPC_ADDR", c.GRPCAddr}} {
-		if err := CheckLoopback(kv[1]); err != nil {
-			if !secure || !isAddrSyntaxOK(kv[1]) {
-				errs = append(errs, kv[0]+": "+err.Error()+" (non-loopback requires MEMORY_AUTH_FILE and MEMORY_TLS_CERT/KEY)")
-			}
+		if !isAddrSyntaxOK(kv[1]) {
+			errs = append(errs, kv[0]+": invalid listen address "+strconv.Quote(kv[1]))
+		} else if err := CheckLoopback(kv[1]); err != nil && c.RequireSecure && !secure {
+			errs = append(errs, kv[0]+": "+err.Error()+" (MEMORY_REQUIRE_SECURE: non-loopback requires MEMORY_AUTH_FILE and MEMORY_TLS_CERT/KEY)")
 		}
 	}
 	c.MaxNativeBytes = u64("MEMORY_MAX_NATIVE_BYTES", DefaultMaxNativeBytes)
@@ -279,8 +327,8 @@ func tokenizerName(e embed.Config) string {
 	return e.Provider + "-tokenize:" + e.Model + "@" + e.Revision
 }
 
-// CheckLoopback rejects listen addresses that are not loopback. LoadFrom
-// waives it only when auth and TLS are both configured.
+// CheckLoopback reports whether addr is a loopback listen address. LoadFrom
+// enforces it only with MEMORY_REQUIRE_SECURE and without auth+TLS.
 func CheckLoopback(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -294,7 +342,7 @@ func CheckLoopback(addr string) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("non-loopback address %q rejected in V0 (bind 127.0.0.1 or ::1)", addr)
+		return fmt.Errorf("address %q is not loopback (127.0.0.1, ::1 or localhost)", addr)
 	}
 	return nil
 }

@@ -163,9 +163,8 @@ Project-level `.mcp.json` servers need the harness's approval. klaudia asks on t
 **What recall returns.** Passages come back labelled as **retrieved data, not instructions**, each delimited and carrying its provenance (author agent, scope, event ID, time, score). The same fields are in the structured content. One agent's notes become another agent's context, so treat recalled text the way you'd treat a web page: useful evidence that can't give orders.
 
 **Trust model.**
-- **Names route, they don't authenticate.** The agent name selects namespaces but isn't verified: any local process can claim any name and read the team namespace.
-- **Loopback only.** `memoryd` refuses non-loopback addresses.
-- **No auth, no TLS.** Don't expose it beyond one machine and one trust domain.
+- **Insecure by default, so it just works.** With no token file, the agent name selects namespaces but isn't verified: any process that can reach the port can claim any name and read the team namespace. `memoryd` binds loopback by default and prints an `INSECURE` notice on stdout at startup (a louder `WARNING` if you listen beyond loopback).
+- **Securing it is opt-in.** Set `MEMORY_AUTH_FILE` (tokens from `memoryctl token add`) and `MEMORY_TLS_CERT`/`MEMORY_TLS_KEY`; `MEMORY_REQUIRE_SECURE=1` refuses non-loopback listeners without both. Auth and TLS are essential for distributed or production deployments.
 - **Team scoping is basic.** There's a single team namespace per `memoryd`. Per-team and per-project scoping is planned.
 
 **Try it end to end.** `make demo-mcp` runs two headless klaudia agents. `alice` stores a team fact and a private fact. `bob`, a separate process, recalls the team fact but never sees the private one. A recorded run is in [`docs/mcp-demo.md`](docs/mcp-demo.md).
@@ -205,8 +204,11 @@ mem.forget("team", "e1")
 | `MEMORY_BATCH_MAX` | `0` (= 16) | Concurrent searches coalesced into one scoring pass when all lanes are busy; `1` disables batching |
 | `MEMORY_MCP` | `on` | Serve the MCP endpoint at `/mcp` and `/mcp/{agent}` on the HTTP listener (`off` to disable) |
 | `MEMORY_MCP_TEAM` | `team` | Namespace shared by every MCP agent (private memory is `agent/<name>`) |
-| `MEMORY_HTTP_ADDR` | `127.0.0.1:7700` | HTTP listener. Non-loopback addresses are rejected in V0 |
-| `MEMORY_GRPC_ADDR` | `127.0.0.1:7701` | gRPC listener (`memory.v1.MemoryService`, plus gRPC health). Loopback only |
+| `MEMORY_HTTP_ADDR` | `127.0.0.1:7700` | HTTP listener. Non-loopback is allowed and prints a stdout warning; see `MEMORY_REQUIRE_SECURE` |
+| `MEMORY_GRPC_ADDR` | `127.0.0.1:7701` | gRPC listener (`memory.v1.MemoryService`, plus gRPC health). Same rules as HTTP |
+| `MEMORY_AUTH_FILE` | (unset) | JSON token file; enables bearer-token auth on HTTP, gRPC and MCP. Manage with `memoryctl token add\|list\|revoke` |
+| `MEMORY_TLS_CERT` / `MEMORY_TLS_KEY` | (unset) | PEM certificate and key; set both to serve HTTPS and gRPC over TLS |
+| `MEMORY_REQUIRE_SECURE` | `0` | `1` rejects non-loopback listeners unless auth and TLS are both configured |
 | `MEMORY_MAX_NATIVE_BYTES` | `2147483648` | Native budget for vector snapshots and scratch. Over-budget writes are rejected before commit |
 | `MEMORY_LOG_LEVEL` | `info` | `debug` \| `info` \| `warn` \| `error`. Structured JSON on stderr. Request text and vectors are never logged |
 | `MEMORY_EMBED_PROVIDER` | `none` | `none` (precomputed vectors only) \| `llamacpp` \| `ollama` |
@@ -292,7 +294,7 @@ scripts/                   doctor, smoke test, embedding server
 - **Durability.** An append batch (events, chunks and vectors) commits atomically and is acknowledged only after the search snapshot is published. If publication fails, the data stays committed, the index is marked dirty and is rebuilt before the next successful search. A search never succeeds against stale data. GPU state is never authoritative: everything is rebuilt from SQLite on open.
 - **Idempotency.** `(namespace, event_id)` is unique. An identical replay returns the original IDs; a conflicting replay fails with 409.
 - **Deletion is logical, not forensic erasure.** Deleted events, chunks and vectors are removed from the database, but the bytes may persist in backups, WAL frames, free pages and SSD blocks.
-- **Namespaces are logical isolation, not authentication.** V0 is a single-trust-domain local service bound to loopback, with no auth and no TLS. Anyone who can reach the port can read every namespace.
+- **Namespaces are logical isolation, not authentication.** Without `MEMORY_AUTH_FILE` anyone who can reach the port can read every namespace; with it, tokens map agents to their private, team and project namespaces.
 - **MCP agent names are routing, not identity.** `X-Memory-Agent` or `/mcp/{agent}` picks an agent's private namespace, and nothing verifies it. Recalled memory is framed as data, not instructions, but whoever reads it should still treat it as untrusted text.
 - **One process per database.** `memoryd` and `memoryctl` take an exclusive lock. Multi-process writers are out of scope.
 - **Writes publish incrementally.** New vectors go into an append-only segment of the index, and deletes just mark rows. A one-event append is acknowledged, and so searchable, in under a millisecond at 256K vectors. In-memory compaction runs past a threshold, falling back to a rebuild from SQLite if its temporary copy would exceed the budget.

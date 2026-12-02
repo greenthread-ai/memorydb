@@ -126,7 +126,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [x] Scopes: `private` (`agent/<name>`), `team` (`team/<team>` from the token, or `MEMORY_MCP_TEAM` when auth is off), and **`project`** (`project/<p>`, only projects listed for the agent).
   - Read-only agents cannot remember or forget (permission error).
   - The raw HTTP/gRPC API enforces the same namespace authorisation when auth is on.
-- [x] Non-loopback listen addresses are allowed **only** with auth plus TLS configured (`MEMORY_TLS_CERT`/`KEY`); otherwise they are still rejected.
+- [x] ~~Non-loopback only with auth+TLS~~ **Amended by user 2026-12-02:** insecure is the default. Non-loopback listeners are allowed without auth/TLS, and memoryd prints an `INSECURE` notice to stdout at startup (a `WARNING` naming the exposed addresses when beyond loopback; nothing when auth+TLS are configured). `MEMORY_REQUIRE_SECURE=1` restores the strict gate (non-loopback needs auth+TLS). Malformed addresses are always rejected. Tested in `internal/config` and `scripts/smoke.sh`.
 - [x] Tests:
   - token validation;
   - cross-agent/team/project isolation over HTTP, gRPC and MCP;
@@ -193,7 +193,7 @@ make demo-mcp
   - Phase 7: README; the full Verify block on a quiet machine; `make demo-mcp` with auth on (two tokens, project scope) recorded in `docs/mcp-demo.md`.
 - **Blockers:** none technical.
 - **User decisions (2026-12-02):** all three accepted; see Phase 6b. Security stays off by default with documentation on enabling it.
-  - Still open: should there be an explicit opt-out allowing non-loopback without auth/TLS (e.g. `MEMORY_ALLOW_INSECURE=1` plus a loud startup warning)? Until the user says so, keep the Phase 5 gate as is.
+  - Insecure-by-default decided and implemented (see the amended Phase 5 item). The README trust-model bullets and env table were updated; the full "Securing MemoryDB" section is still Phase 6b.
 - **Single best next step:** in `bindings/go/memory`, add `AppendOptions`/`AppendEx`, `Event.ExpiresAtMs`, `AppendResult.Duplicate`/`DuplicateOf`, `DeleteExpired` and `WriterUsage`, with binding tests. Then do the service wiring (clock, quotas → 429, sweep-before-search, sweeper goroutine), proto/HTTP/MCP (`ttl`, `duplicate`), and the SDK.
 
 ### Notes

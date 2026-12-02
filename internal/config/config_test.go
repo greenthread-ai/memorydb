@@ -34,14 +34,47 @@ func TestLoopbackOnly(t *testing.T) {
 			t.Errorf("%s: expected rejection", a)
 		}
 	}
-	if _, err := LoadFrom(env(map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8080"})); err == nil ||
+	if _, err := LoadFrom(env(map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8080", "MEMORY_REQUIRE_SECURE": "1"})); err == nil ||
 		!strings.Contains(err.Error(), "non-loopback") {
-		t.Fatalf("want non-loopback rejection, got %v", err)
+		t.Fatalf("want non-loopback rejection under MEMORY_REQUIRE_SECURE, got %v", err)
 	}
 }
 
-func TestNonLoopbackNeedsAuthAndTLS(t *testing.T) {
-	full := map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8443", "MEMORY_GRPC_ADDR": "[::]:8444",
+// Insecure is the default: non-loopback listeners start without auth or TLS
+// and the startup notice says so.
+func TestInsecureByDefault(t *testing.T) {
+	c, err := LoadFrom(env(map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8080"}))
+	if err != nil {
+		t.Fatalf("non-loopback should be allowed by default: %v", err)
+	}
+	n := strings.Join(c.SecurityNotice(), "\n")
+	for _, want := range []string{"INSECURE", "authentication", "TLS", "beyond loopback on 0.0.0.0:8080",
+		"read and write every memory", "unencrypted", "production"} {
+		if !strings.Contains(n, want) {
+			t.Errorf("notice lacks %q:\n%s", want, n)
+		}
+	}
+	c, _ = LoadFrom(env(nil))
+	n = strings.Join(c.SecurityNotice(), "\n")
+	if !strings.Contains(n, "INSECURE") || !strings.Contains(n, "loopback only") || strings.Contains(n, "WARNING") {
+		t.Errorf("loopback notice:\n%s", n)
+	}
+	c, _ = LoadFrom(env(map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8080", "MEMORY_AUTH_FILE": "/x/t.json"}))
+	n = strings.Join(c.SecurityNotice(), "\n")
+	if strings.Contains(n, "authentication") || strings.Contains(n, "every memory") || !strings.Contains(n, "unencrypted") {
+		t.Errorf("auth without TLS notice:\n%s", n)
+	}
+	c, _ = LoadFrom(env(map[string]string{"MEMORY_AUTH_FILE": "/x/t.json", "MEMORY_TLS_CERT": "/c", "MEMORY_TLS_KEY": "/k"}))
+	if c.SecurityNotice() != nil {
+		t.Errorf("secure config should print no notice: %v", c.SecurityNotice())
+	}
+	if _, err := LoadFrom(env(map[string]string{"MEMORY_REQUIRE_SECURE": "maybe"})); err == nil {
+		t.Error("bad MEMORY_REQUIRE_SECURE accepted")
+	}
+}
+
+func TestRequireSecureNeedsAuthAndTLS(t *testing.T) {
+	full := map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8443", "MEMORY_GRPC_ADDR": "[::]:8444", "MEMORY_REQUIRE_SECURE": "true",
 		"MEMORY_AUTH_FILE": "/x/tokens.json", "MEMORY_TLS_CERT": "/x/c.pem", "MEMORY_TLS_KEY": "/x/k.pem"}
 	c, err := LoadFrom(env(full))
 	if err != nil {
