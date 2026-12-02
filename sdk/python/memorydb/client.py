@@ -122,6 +122,10 @@ class Hit:
     byte_end: int
     text: str
     score: float
+    dense_rank: int = 0      # 1-based rank in the dense candidates (0 = absent)
+    lexical_rank: int = 0    # 1-based rank in the lexical candidates (0 = absent)
+    dense_score: float = 0.0
+    lexical_score: float = 0.0
 
 
 @dataclass
@@ -133,6 +137,7 @@ class RecallResult:
     profile_id: str
     eligible: int
     timings_ns: dict[str, int] = field(default_factory=dict)
+    mode: str = ""
 
     def __iter__(self):
         return iter(self.hits)
@@ -226,24 +231,40 @@ class MemoryClient:
                                bool(r.get("replayed", False))) for r in out.get("results", [])]
 
     def recall(self, namespace: str, *, text: str | None = None, vector: Sequence[float] | None = None,
-               k: int = 10, conversation_id: str | None = None) -> RecallResult:
-        """Exact top-k search within ``namespace`` by text (server embeds it) or by vector."""
+               k: int = 10, conversation_id: str | None = None, mode: str | None = None,
+               query_text: str | None = None) -> RecallResult:
+        """Exact top-k search within ``namespace``.
+
+        ``mode``: ``"hybrid"`` (default for text: meaning + exact words, fused by rank),
+        ``"dense"`` (meaning; default for vector queries) or ``"lexical"`` (BM25 over the
+        exact text; needs no embedding provider). With ``vector=``, pass ``query_text=``
+        to use lexical or hybrid ranking alongside the precomputed vector.
+        """
         if (text is None) == (vector is None):
             raise ValueError("pass exactly one of text= or vector=")
+        if mode is not None and mode not in ("dense", "lexical", "hybrid"):
+            raise ValueError("mode must be dense, lexical or hybrid")
         body: dict[str, Any] = {"namespace": namespace, "top_k": k}
         if conversation_id is not None:
             body["conversation_id"] = conversation_id
+        if mode is not None:
+            body["mode"] = mode
         if text is not None:
             body["text"] = text
         else:
             body["vector"] = {"values": [float(x) for x in vector]}  # type: ignore[union-attr]
+            if query_text is not None:
+                body["query_text"] = query_text
         out = self._call("POST", "/v1/search", body)
         hits = [Hit(_i(h.get("chunk_id")), h.get("event_id", ""), h.get("namespace", ""),
                     h.get("conversation_id", ""), h.get("role", ""), _i(h.get("ordinal")),
                     _i(h.get("created_at_ms")), int(h.get("byte_start", 0)), int(h.get("byte_end", 0)),
-                    h.get("text", ""), float(h.get("score", 0.0))) for h in out.get("hits", [])]
+                    h.get("text", ""), float(h.get("score", 0.0)), int(h.get("dense_rank", 0)),
+                    int(h.get("lexical_rank", 0)), float(h.get("dense_score", 0.0)),
+                    float(h.get("lexical_score", 0.0))) for h in out.get("hits", [])]
         timings = {k2: _i(v) for k2, v in (out.get("timings") or {}).items()}
-        return RecallResult(hits, out.get("backend", ""), out.get("profile_id", ""), _i(out.get("eligible")), timings)
+        return RecallResult(hits, out.get("backend", ""), out.get("profile_id", ""), _i(out.get("eligible")), timings,
+                            out.get("mode", ""))
 
     def forget(self, namespace: str, event_id: str) -> None:
         """Deletes an event with its chunks and vectors (logical deletion, not forensic erasure)."""

@@ -322,6 +322,7 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 		return nil, errf(KindInvalid, "top_k must be in 1..%d", memory.MaxTopK)
 	}
 	var q []float32
+	var text string
 	var embedNs time.Duration
 	switch v := req.GetQuery().(type) {
 	case *pb.SearchRequest_Vector:
@@ -329,15 +330,26 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 		if len(q) == 0 || len(q) > memory.MaxDim {
 			return nil, errf(KindInvalid, "query vector must have 1..%d values", memory.MaxDim)
 		}
+		text = req.GetQueryText()
 	case *pb.SearchRequest_Text:
 		if v.Text == "" {
 			return nil, errf(KindInvalid, "query text is empty")
 		}
+		text = v.Text
+	default:
+		return nil, errf(KindInvalid, "query must set exactly one of text or vector")
+	}
+	mode, err := searchMode(req.GetMode(), q != nil, text)
+	if err != nil {
+		return nil, err
+	}
+	if mode != memory.ModeLexical && q == nil { // needs a vector: embed the text
 		if s.emb == nil {
-			return nil, errf(KindUnavailable, "text queries require an embedding provider (MEMORY_EMBED_PROVIDER)")
+			return nil, errf(KindUnavailable, "%s search of a text query requires an embedding provider "+
+				"(MEMORY_EMBED_PROVIDER); mode \"lexical\" needs none", mode)
 		}
 		t0 := time.Now()
-		vecs, err := s.emb.Embed(ctx, embed.Query, []string{v.Text})
+		vecs, err := s.emb.Embed(ctx, embed.Query, []string{text})
 		if err != nil {
 			return nil, providerErr(err)
 		}
@@ -346,8 +358,12 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 		}
 		q = vecs[0]
 		embedNs = time.Since(t0)
-	default:
-		return nil, errf(KindInvalid, "query must set exactly one of text or vector")
+	}
+	if mode == memory.ModeLexical {
+		q = nil
+	}
+	if mode == memory.ModeDense {
+		text = ""
 	}
 	release, err := s.admit(ctx)
 	if err != nil {
@@ -359,25 +375,49 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 	}
 	n0 := time.Now()
 	r, err := s.db.Search(memory.SearchRequest{Namespace: req.GetNamespace(), ConversationID: req.GetConversationId(),
-		Query: q, TopK: int(req.GetTopK())})
+		Mode: mode, Query: q, Text: text, TopK: int(req.GetTopK())})
 	if err != nil {
 		return nil, err
 	}
 	nativeNs := time.Since(n0)
-	out := &pb.SearchResponse{Eligible: r.Eligible, Backend: r.Backend, ProfileId: r.ProfileID,
+	out := &pb.SearchResponse{Eligible: r.Eligible, Backend: r.Backend, ProfileId: r.ProfileID, Mode: mode.String(),
 		Timings: &pb.Timings{
 			EmbedNs: uint64(embedNs), NativeNs: uint64(nativeNs), ScoreNs: uint64(r.Timings.Score),
 			DispatchNs: uint64(r.Timings.Dispatch), SyncNs: uint64(r.Timings.Sync), TopkNs: uint64(r.Timings.TopK),
 			HydrateNs: uint64(r.Timings.Hydrate), RebuildNs: uint64(r.Timings.Rebuild), GpuNs: uint64(r.Timings.GPU),
-			BatchSize: r.Timings.BatchSize,
+			BatchSize: r.Timings.BatchSize, LexicalNs: uint64(r.Timings.Lexical),
 		}}
 	for _, h := range r.Hits {
 		out.Hits = append(out.Hits, &pb.Hit{ChunkId: h.ChunkID, EventPk: h.EventPK, EventId: h.EventID,
 			Namespace: h.Namespace, ConversationId: h.ConversationID, Role: h.Role, Ordinal: h.Ordinal,
-			CreatedAtMs: h.CreatedAtMs, ByteStart: h.ByteStart, ByteEnd: h.ByteEnd, Text: string(h.Span), Score: h.Score})
+			CreatedAtMs: h.CreatedAtMs, ByteStart: h.ByteStart, ByteEnd: h.ByteEnd, Text: string(h.Span), Score: h.Score,
+			DenseRank: h.DenseRank, LexicalRank: h.LexicalRank, DenseScore: h.DenseScore, LexicalScore: h.LexicalScore})
 	}
 	out.Timings.TotalNs = uint64(time.Since(start))
 	return out, nil
+}
+
+// searchMode resolves the requested mode against the query shape: text
+// queries default to hybrid, vector queries to dense; lexical and hybrid
+// need text (the query text, or query_text beside a vector).
+func searchMode(m string, haveVector bool, text string) (memory.Mode, error) {
+	if m == "" {
+		if haveVector && text == "" {
+			return memory.ModeDense, nil
+		}
+		return memory.ModeHybrid, nil
+	}
+	mode, err := memory.ParseMode(m)
+	if err != nil {
+		return 0, errf(KindInvalid, "mode must be dense, lexical or hybrid, got %q", m)
+	}
+	if mode != memory.ModeDense && text == "" {
+		return 0, errf(KindInvalid, "mode %s needs query text (text, or query_text with a vector)", mode)
+	}
+	if len(text) > memory.MaxQueryTextBytes {
+		return 0, errf(KindInvalid, "query text exceeds %d bytes", memory.MaxQueryTextBytes)
+	}
+	return mode, nil
 }
 
 // DeleteEvent removes an event and its chunks/vectors.

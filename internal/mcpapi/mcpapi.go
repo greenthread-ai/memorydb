@@ -151,6 +151,7 @@ type RecallIn struct {
 	Scope        string `json:"scope,omitempty" jsonschema:"all (default: your private notes and the team's), private, or team"`
 	K            int    `json:"k,omitempty" jsonschema:"number of passages to return (1-20, default 5)"`
 	Conversation string `json:"conversation,omitempty" jsonschema:"optional conversation label to filter by"`
+	Mode         string `json:"mode,omitempty" jsonschema:"hybrid (default: meaning + exact words), dense (meaning only) or lexical (exact words only; good for IDs, codes and names)"`
 }
 
 type Passage struct {
@@ -161,10 +162,13 @@ type Passage struct {
 	CreatedAt    string  `json:"created_at"`
 	Score        float32 `json:"score"`
 	Text         string  `json:"text"`
+	DenseRank    uint32  `json:"dense_rank,omitempty"`
+	LexicalRank  uint32  `json:"lexical_rank,omitempty"`
 }
 
 type RecallOut struct {
 	Note     string    `json:"note"`
+	Mode     string    `json:"mode"`
 	Passages []Passage `json:"passages"`
 }
 
@@ -254,7 +258,7 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "recall",
-		Description: "Search long-term memory by meaning. Scope all (default) searches your private notes and the team's.",
+		Description: "Search long-term memory. Mode hybrid (default) combines meaning and exact words; lexical finds exact IDs, codes and names. Scope all (default) searches your private notes and the team's.",
 		Annotations: &mcp.ToolAnnotations{Title: "Recall", ReadOnlyHint: true, OpenWorldHint: boolp(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in RecallIn) (*mcp.CallToolResult, RecallOut, error) {
 		k := in.K
@@ -277,9 +281,20 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 		if strings.TrimSpace(in.Query) == "" {
 			return nil, RecallOut{}, fmt.Errorf("query is empty")
 		}
-		vec, err := svc.EmbedQuery(ctx, in.Query) // embed once, search each namespace by vector
-		if err != nil {
-			return nil, RecallOut{}, toolErr(err)
+		mode := in.Mode
+		if mode == "" {
+			mode = "hybrid"
+		}
+		if mode != "hybrid" && mode != "dense" && mode != "lexical" {
+			return nil, RecallOut{}, fmt.Errorf("mode must be hybrid, dense or lexical, got %q", in.Mode)
+		}
+		var vec []float32
+		if mode != "lexical" { // embed once, search each namespace by vector (+ text)
+			v, err := svc.EmbedQuery(ctx, in.Query)
+			if err != nil {
+				return nil, RecallOut{}, toolErr(err)
+			}
+			vec = v
 		}
 		type scored struct {
 			p       Passage
@@ -288,8 +303,13 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 		}
 		var all []scored
 		for _, ns := range namespaces {
-			req := &pb.SearchRequest{Namespace: ns, TopK: uint32(k),
-				Query: &pb.SearchRequest_Vector{Vector: &pb.Vector{Values: vec}}}
+			req := &pb.SearchRequest{Namespace: ns, TopK: uint32(k), Mode: mode}
+			if vec != nil {
+				req.Query = &pb.SearchRequest_Vector{Vector: &pb.Vector{Values: vec}}
+				req.QueryText = in.Query
+			} else {
+				req.Query = &pb.SearchRequest_Text{Text: in.Query}
+			}
 			if in.Conversation != "" {
 				c := in.Conversation
 				req.ConversationId = &c
@@ -304,6 +324,7 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 					Conversation: h.GetConversationId(),
 					CreatedAt:    time.UnixMilli(h.GetCreatedAtMs()).UTC().Format(time.RFC3339),
 					Score:        h.GetScore(), Text: h.GetText(),
+					DenseRank: h.GetDenseRank(), LexicalRank: h.GetLexicalRank(),
 				}})
 			}
 		}
@@ -320,7 +341,7 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 		if len(all) > k {
 			all = all[:k]
 		}
-		out := RecallOut{Note: dataNote, Passages: make([]Passage, len(all))}
+		out := RecallOut{Note: dataNote, Mode: mode, Passages: make([]Passage, len(all))}
 		for i, s := range all {
 			out.Passages[i] = s.p
 		}

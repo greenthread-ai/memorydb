@@ -75,11 +75,19 @@ message SearchRequest {
   string namespace = 2;
   optional string conversation_id = 3;
   oneof query {
+    // Natural-language query. Embedded server-side when the mode needs a vector.
     string text = 4;
+    // Precomputed query vector.
     Vector vector = 5;
   }
   // 1..100
   uint32 top_k = 6;
+  // "dense" | "lexical" | "hybrid". Default: "hybrid" for text queries,
+  // "dense" for vector queries. lexical needs no embedding provider.
+  string mode = 7;
+  // Lexical text to pair with a vector query (lexical/hybrid with a
+  // precomputed vector). Ignored for text queries (the text is used).
+  string query_text = 8;
 }
 
 message Hit {
@@ -95,8 +103,14 @@ message Hit {
   uint32 byte_end = 10;
   // Raw source span text[byte_start:byte_end].
   string text = 11;
-  // Dot product of normalized vectors; not a probability.
+  // Ranking score; not a probability. dense: cosine of normalized vectors;
+  // lexical: -bm25 (higher is better); hybrid: reciprocal-rank-fusion score.
   float score = 12;
+  // 1-based rank in the dense / lexical candidate lists (0 = absent).
+  uint32 dense_rank = 13;
+  uint32 lexical_rank = 14;
+  float dense_score = 15;
+  float lexical_score = 16;
 }
 
 message Timings {
@@ -111,9 +125,12 @@ message Timings {
   uint64 rebuild_ns = 9;
   uint64 gpu_ns = 10;
   uint32 batch_size = 11;
+  uint64 lexical_ns = 12;
 }
 
 message SearchResponse {
+  // Effective search mode: dense | lexical | hybrid.
+  string mode = 6;
   repeated Hit hits = 1;
   uint64 eligible = 2;
   // Effective backend that scored this query.

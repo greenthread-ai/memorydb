@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -187,5 +188,56 @@ func TestBudgetAndBackupAndClose(t *testing.T) {
 	st, _ := b.Stats()
 	if st.Events != 2 || st.ProfileID != "p1" {
 		t.Fatalf("backup stats %+v", st)
+	}
+}
+
+func TestSearchModes(t *testing.T) {
+	for _, b := range backends(t) {
+		db := openTest(t, b)
+		if _, err := db.Append([]Event{event("ns", "e1", 1), event("ns", "e2", 2), event("other", "e3", 3)}); err != nil {
+			t.Fatal(err)
+		}
+		// Lexical: exact words, no vector needed; "wörld" matches via accent folding.
+		r, err := db.Search(SearchRequest{Namespace: "ns", Mode: ModeLexical, Text: "world", TopK: 10})
+		if err != nil {
+			t.Fatalf("%v lexical: %v", b, err)
+		}
+		if len(r.Hits) != 2 || r.Backend != "lexical" || r.Hits[0].LexicalRank != 1 || r.Hits[0].DenseRank != 0 {
+			t.Fatalf("%v lexical hits %+v backend %s", b, r.Hits, r.Backend)
+		}
+		for _, h := range r.Hits {
+			if h.Namespace != "ns" || !strings.Contains(string(h.Span), "wörld") {
+				t.Fatalf("lexical hit %+v", h)
+			}
+		}
+		// Hybrid: fused ranking; the exact-vector chunk that also matches the text ranks first.
+		r, err = db.Search(SearchRequest{Namespace: "ns", Mode: ModeHybrid, Query: vec(1001), Text: "raw text", TopK: 4})
+		if err != nil {
+			t.Fatalf("%v hybrid: %v", b, err)
+		}
+		if len(r.Hits) == 0 || r.Hits[0].DenseRank != 1 || r.Hits[0].LexicalRank == 0 || string(r.Hits[0].Span) != "wörld, raw text" {
+			t.Fatalf("%v hybrid top %+v", b, r.Hits)
+		}
+		if r.Timings.Lexical <= 0 {
+			t.Fatal("lexical timing missing")
+		}
+	}
+	db := openTest(t, BackendCPU)
+	for _, req := range []SearchRequest{
+		{Namespace: "ns", Mode: ModeLexical, TopK: 1},                       // no text
+		{Namespace: "ns", Mode: ModeHybrid, Text: "x", TopK: 1},             // no vector
+		{Namespace: "ns", Mode: ModeLexical, Text: "a\x00b", TopK: 1},       // NUL
+		{Namespace: "ns", Mode: ModeLexical, Text: "!!! ???", TopK: 1},      // no searchable words
+		{Namespace: "ns", Mode: Mode(9), Query: vec(1), Text: "x", TopK: 1}, // unknown mode
+	} {
+		if _, err := db.Search(req); StatusOf(err) != StatusInvalid {
+			t.Errorf("%+v: want INVALID, got %v", req, err)
+		}
+	}
+	if m, err := ParseMode("hybrid"); err != nil || m != ModeHybrid || m.String() != "hybrid" {
+		t.Fatal("ParseMode")
+	}
+	if _, err := ParseMode("fuzzy"); StatusOf(err) != StatusInvalid {
+		t.Fatal("ParseMode accepted fuzzy")
 	}
 }

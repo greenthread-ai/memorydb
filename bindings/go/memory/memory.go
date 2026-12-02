@@ -26,6 +26,7 @@ import (
 // Limits mirrored from memory.h.
 const (
 	MaxTopK           = int(C.MEM_MAX_TOP_K)
+	MaxQueryTextBytes = int(C.MEM_MAX_QUERY_TEXT_BYTES)
 	MaxDim            = int(C.MEM_MAX_DIM)
 	MaxChunkTokens    = int(C.MEM_MAX_CHUNK_TOKENS)
 	MaxChunksPerEvent = int(C.MEM_MAX_CHUNKS_PER_EVENT)
@@ -430,11 +431,47 @@ func (d *DB) dim() (uint32, error) {
 // 0 if none is configured). Cheap: cached at Open.
 func (d *DB) Profile() (id string, dim uint32) { return d.profileID, d.profileDim }
 
-// SearchRequest is an exact vector search within one namespace.
+// Mode selects the ranking signal.
+type Mode int
+
+const (
+	ModeDense   Mode = C.MEM_SEARCH_DENSE   // exact dot product (needs Query)
+	ModeLexical Mode = C.MEM_SEARCH_LEXICAL // BM25 over chunk text (needs Text)
+	ModeHybrid  Mode = C.MEM_SEARCH_HYBRID  // reciprocal rank fusion of both (needs Query and Text)
+)
+
+func (m Mode) String() string {
+	switch m {
+	case ModeDense:
+		return "dense"
+	case ModeLexical:
+		return "lexical"
+	case ModeHybrid:
+		return "hybrid"
+	}
+	return fmt.Sprintf("mode(%d)", int(m))
+}
+
+// ParseMode parses "dense", "lexical" or "hybrid".
+func ParseMode(s string) (Mode, error) {
+	switch s {
+	case "dense":
+		return ModeDense, nil
+	case "lexical":
+		return ModeLexical, nil
+	case "hybrid":
+		return ModeHybrid, nil
+	}
+	return 0, &Error{Status: StatusInvalid, Message: fmt.Sprintf("unknown search mode %q (want dense|lexical|hybrid)", s)}
+}
+
+// SearchRequest is an exact search within one namespace.
 type SearchRequest struct {
 	Namespace      string
 	ConversationID string // "" = all conversations
+	Mode           Mode   // default ModeDense
 	Query          []float32
+	Text           string // lexical/hybrid query text
 	TopK           int
 }
 
@@ -451,13 +488,17 @@ type Hit struct {
 	ByteStart      uint32
 	ByteEnd        uint32
 	Span           []byte
-	Score          float32
+	Score          float32 // dense: cosine; lexical: -bm25; hybrid: fused (RRF) score
+	DenseRank      uint32  // 1-based rank in the dense candidates (0 = absent)
+	LexicalRank    uint32  // 1-based rank in the lexical candidates (0 = absent)
+	DenseScore     float32 // valid when DenseRank > 0
+	LexicalScore   float32 // -bm25, valid when LexicalRank > 0
 }
 
 // Timings are native durations for one search.
 type Timings struct {
-	Total, Score, Dispatch, Sync, TopK, Hydrate, Rebuild, GPU time.Duration
-	BatchSize                                                 uint32 // searches sharing the submission
+	Total, Score, Dispatch, Sync, TopK, Hydrate, Rebuild, GPU, Lexical time.Duration
+	BatchSize                                                          uint32 // searches sharing the submission
 }
 
 // Results of a search, best first (score desc, chunk ID asc).
@@ -474,10 +515,13 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 	if r.TopK < 1 || r.TopK > MaxTopK {
 		return nil, &Error{Status: StatusInvalid, Message: fmt.Sprintf("top_k must be in 1..%d", MaxTopK)}
 	}
-	if len(r.Query) == 0 || len(r.Query) > MaxDim {
-		return nil, &Error{Status: StatusInvalid, Message: "query vector is required"}
+	if r.Mode != ModeLexical && (len(r.Query) == 0 || len(r.Query) > MaxDim) {
+		return nil, &Error{Status: StatusInvalid, Message: "query vector is required for dense/hybrid search"}
 	}
-	if err := checkStrings("namespace", r.Namespace, "conversation_id", r.ConversationID); err != nil {
+	if r.Mode != ModeDense && r.Text == "" {
+		return nil, &Error{Status: StatusInvalid, Message: "query text is required for lexical/hybrid search"}
+	}
+	if err := checkStrings("namespace", r.Namespace, "conversation_id", r.ConversationID, "query text", r.Text); err != nil {
 		return nil, err
 	}
 	var a cArena
@@ -486,9 +530,13 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 	req.struct_size = C.size_t(unsafe.Sizeof(C.mem_search_request{}))
 	req.namespace_ = a.str(r.Namespace)
 	req.conversation_id = a.optStr(r.ConversationID)
-	req.query = a.floats(r.Query)
-	req.dim = C.uint32_t(len(r.Query))
+	if len(r.Query) > 0 {
+		req.query = a.floats(r.Query)
+		req.dim = C.uint32_t(len(r.Query))
+	}
 	req.top_k = C.uint32_t(r.TopK)
+	req.mode = C.mem_search_mode(r.Mode)
+	req.query_text = a.optStr(r.Text)
 	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
 
 	d.mu.RLock()
@@ -514,6 +562,7 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 			Hydrate:   time.Duration(res.timings.hydrate_ns),
 			Rebuild:   time.Duration(res.timings.rebuild_ns),
 			GPU:       time.Duration(res.timings.gpu_ns),
+			Lexical:   time.Duration(res.timings.lexical_ns),
 			BatchSize: uint32(res.timings.batch_size),
 		},
 	}
@@ -535,6 +584,10 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 				ByteEnd:        uint32(h.byte_end),
 				Span:           C.GoBytes(unsafe.Pointer(h.span), C.int(h.span_len)),
 				Score:          float32(h.score),
+				DenseRank:      uint32(h.dense_rank),
+				LexicalRank:    uint32(h.lexical_rank),
+				DenseScore:     float32(h.dense_score),
+				LexicalScore:   float32(h.lexical_score),
 			}
 		}
 	}

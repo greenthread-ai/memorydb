@@ -185,3 +185,36 @@ func itoa(i int) string {
 	b, _ := json.Marshal(i)
 	return string(b)
 }
+
+func TestSearchModesJSON(t *testing.T) {
+	srv, _ := setup(t, 0, 0)
+	if c, m := do(t, "POST", srv.URL+"/v1/events", appendBody); c != 200 {
+		t.Fatalf("append %d %v", c, m)
+	}
+	// Lexical over HTTP JSON with the plain-string mode; no embedder configured.
+	c, m := do(t, "POST", srv.URL+"/v1/search", `{"namespace":"ns","text":"green tea","mode":"lexical","top_k":5}`)
+	if c != 200 || m["mode"] != "lexical" {
+		t.Fatalf("lexical %d %v", c, m)
+	}
+	hits := m["hits"].([]any)
+	top := hits[0].(map[string]any)
+	if top["text"] != "green tea" || top["lexical_rank"].(float64) != 1 || top["dense_rank"].(float64) != 0 {
+		t.Fatalf("lexical hits %v", hits)
+	}
+	// Hybrid with a precomputed vector plus query_text.
+	c, m = do(t, "POST", srv.URL+"/v1/search", `{"namespace":"ns","vector":{"values":[0,1,0,0]},"query_text":"green tea","mode":"hybrid","top_k":3}`)
+	if c != 200 || m["mode"] != "hybrid" {
+		t.Fatalf("hybrid %d %v", c, m)
+	}
+	top = m["hits"].([]any)[0].(map[string]any)
+	if top["text"] != "green tea" || top["dense_rank"].(float64) != 1 || top["lexical_rank"].(float64) != 1 {
+		t.Fatalf("hybrid top %v", top)
+	}
+	// Errors: unknown mode 400; text default (hybrid) without embedder 503.
+	if c, m := do(t, "POST", srv.URL+"/v1/search", `{"namespace":"ns","text":"tea","mode":"fuzzy","top_k":1}`); c != 400 || errCode(m) != "INVALID_ARGUMENT" {
+		t.Fatalf("bad mode %d %v", c, m)
+	}
+	if c, m := do(t, "POST", srv.URL+"/v1/search", `{"namespace":"ns","text":"tea","top_k":1}`); c != 503 || errCode(m) != "UNAVAILABLE" {
+		t.Fatalf("hybrid without embedder %d %v", c, m)
+	}
+}

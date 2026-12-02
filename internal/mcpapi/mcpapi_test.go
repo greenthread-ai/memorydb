@@ -294,3 +294,35 @@ func TestMissingIdentityAndEmbedder(t *testing.T) {
 		t.Fatalf("stats without embedder: %q", text(res))
 	}
 }
+
+func TestRecallModes(t *testing.T) {
+	srv := setup(t, true)
+	a := connect(t, srv, "alice", false)
+	// An exact code that a bag-of-words embedding cannot tell apart from noise.
+	for _, n := range []string{"rotate the deploy token every quarter", "the token for staging is QX-4417-ZETA"} {
+		call[RememberOut](t, a, "remember", map[string]any{"text": n, "scope": "team"})
+	}
+	lex, res := call[RecallOut](t, a, "recall", map[string]any{"query": "QX-4417-ZETA", "mode": "lexical"})
+	if res.IsError || lex.Mode != "lexical" || len(lex.Passages) == 0 || !strings.Contains(lex.Passages[0].Text, "QX-4417-ZETA") ||
+		lex.Passages[0].LexicalRank != 1 {
+		t.Fatalf("lexical recall %+v %q", lex, text(res))
+	}
+	hyb, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "QX-4417-ZETA"})
+	if hyb.Mode != "hybrid" || len(hyb.Passages) == 0 || !strings.Contains(hyb.Passages[0].Text, "QX-4417-ZETA") {
+		t.Fatalf("hybrid (default) recall %+v", hyb)
+	}
+	_, bad := call[RecallOut](t, a, "recall", map[string]any{"query": "x", "mode": "fuzzy"})
+	if !bad.IsError || !strings.Contains(text(bad), "mode") {
+		t.Fatalf("bad mode: %q", text(bad))
+	}
+	// Lexical recall works without an embedding provider; hybrid does not.
+	noEmb := connect(t, setup(t, false), "bob", false)
+	r, res2 := call[RecallOut](t, noEmb, "recall", map[string]any{"query": "anything", "mode": "lexical"})
+	if res2.IsError || r.Mode != "lexical" {
+		t.Fatalf("lexical without embedder: %q", text(res2))
+	}
+	_, res3 := call[RecallOut](t, noEmb, "recall", map[string]any{"query": "anything"})
+	if !res3.IsError || !strings.Contains(text(res3), "MEMORY_EMBED_PROVIDER") {
+		t.Fatalf("hybrid without embedder: %q", text(res3))
+	}
+}

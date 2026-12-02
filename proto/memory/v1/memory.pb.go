@@ -452,7 +452,13 @@ type SearchRequest struct {
 	//	*SearchRequest_Vector
 	Query isSearchRequest_Query `protobuf_oneof:"query"`
 	// 1..100
-	TopK          uint32 `protobuf:"varint,6,opt,name=top_k,json=topK,proto3" json:"top_k,omitempty"`
+	TopK uint32 `protobuf:"varint,6,opt,name=top_k,json=topK,proto3" json:"top_k,omitempty"`
+	// "dense" | "lexical" | "hybrid". Default: "hybrid" for text queries,
+	// "dense" for vector queries. lexical needs no embedding provider.
+	Mode string `protobuf:"bytes,7,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Lexical text to pair with a vector query (lexical/hybrid with a
+	// precomputed vector). Ignored for text queries (the text is used).
+	QueryText     string `protobuf:"bytes,8,opt,name=query_text,json=queryText,proto3" json:"query_text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -540,15 +546,31 @@ func (x *SearchRequest) GetTopK() uint32 {
 	return 0
 }
 
+func (x *SearchRequest) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *SearchRequest) GetQueryText() string {
+	if x != nil {
+		return x.QueryText
+	}
+	return ""
+}
+
 type isSearchRequest_Query interface {
 	isSearchRequest_Query()
 }
 
 type SearchRequest_Text struct {
+	// Natural-language query. Embedded server-side when the mode needs a vector.
 	Text string `protobuf:"bytes,4,opt,name=text,proto3,oneof"`
 }
 
 type SearchRequest_Vector struct {
+	// Precomputed query vector.
 	Vector *Vector `protobuf:"bytes,5,opt,name=vector,proto3,oneof"`
 }
 
@@ -570,8 +592,14 @@ type Hit struct {
 	ByteEnd        uint32                 `protobuf:"varint,10,opt,name=byte_end,json=byteEnd,proto3" json:"byte_end,omitempty"`
 	// Raw source span text[byte_start:byte_end].
 	Text string `protobuf:"bytes,11,opt,name=text,proto3" json:"text,omitempty"`
-	// Dot product of normalized vectors; not a probability.
-	Score         float32 `protobuf:"fixed32,12,opt,name=score,proto3" json:"score,omitempty"`
+	// Ranking score; not a probability. dense: cosine of normalized vectors;
+	// lexical: -bm25 (higher is better); hybrid: reciprocal-rank-fusion score.
+	Score float32 `protobuf:"fixed32,12,opt,name=score,proto3" json:"score,omitempty"`
+	// 1-based rank in the dense / lexical candidate lists (0 = absent).
+	DenseRank     uint32  `protobuf:"varint,13,opt,name=dense_rank,json=denseRank,proto3" json:"dense_rank,omitempty"`
+	LexicalRank   uint32  `protobuf:"varint,14,opt,name=lexical_rank,json=lexicalRank,proto3" json:"lexical_rank,omitempty"`
+	DenseScore    float32 `protobuf:"fixed32,15,opt,name=dense_score,json=denseScore,proto3" json:"dense_score,omitempty"`
+	LexicalScore  float32 `protobuf:"fixed32,16,opt,name=lexical_score,json=lexicalScore,proto3" json:"lexical_score,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -690,6 +718,34 @@ func (x *Hit) GetScore() float32 {
 	return 0
 }
 
+func (x *Hit) GetDenseRank() uint32 {
+	if x != nil {
+		return x.DenseRank
+	}
+	return 0
+}
+
+func (x *Hit) GetLexicalRank() uint32 {
+	if x != nil {
+		return x.LexicalRank
+	}
+	return 0
+}
+
+func (x *Hit) GetDenseScore() float32 {
+	if x != nil {
+		return x.DenseScore
+	}
+	return 0
+}
+
+func (x *Hit) GetLexicalScore() float32 {
+	if x != nil {
+		return x.LexicalScore
+	}
+	return 0
+}
+
 type Timings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TotalNs       uint64                 `protobuf:"varint,1,opt,name=total_ns,json=totalNs,proto3" json:"total_ns,omitempty"`
@@ -703,6 +759,7 @@ type Timings struct {
 	RebuildNs     uint64                 `protobuf:"varint,9,opt,name=rebuild_ns,json=rebuildNs,proto3" json:"rebuild_ns,omitempty"`
 	GpuNs         uint64                 `protobuf:"varint,10,opt,name=gpu_ns,json=gpuNs,proto3" json:"gpu_ns,omitempty"`
 	BatchSize     uint32                 `protobuf:"varint,11,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
+	LexicalNs     uint64                 `protobuf:"varint,12,opt,name=lexical_ns,json=lexicalNs,proto3" json:"lexical_ns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -814,10 +871,19 @@ func (x *Timings) GetBatchSize() uint32 {
 	return 0
 }
 
+func (x *Timings) GetLexicalNs() uint64 {
+	if x != nil {
+		return x.LexicalNs
+	}
+	return 0
+}
+
 type SearchResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Hits     []*Hit                 `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
-	Eligible uint64                 `protobuf:"varint,2,opt,name=eligible,proto3" json:"eligible,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Effective search mode: dense | lexical | hybrid.
+	Mode     string `protobuf:"bytes,6,opt,name=mode,proto3" json:"mode,omitempty"`
+	Hits     []*Hit `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
+	Eligible uint64 `protobuf:"varint,2,opt,name=eligible,proto3" json:"eligible,omitempty"`
 	// Effective backend that scored this query.
 	Backend       string   `protobuf:"bytes,3,opt,name=backend,proto3" json:"backend,omitempty"`
 	ProfileId     string   `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
@@ -854,6 +920,13 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
 	return file_memory_v1_memory_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SearchResponse) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
 }
 
 func (x *SearchResponse) GetHits() []*Hit {
@@ -1457,7 +1530,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"profile_id\x18\x02 \x01(\tR\tprofileId\" \n" +
 	"\x06Vector\x12\x16\n" +
-	"\x06values\x18\x01 \x03(\x02R\x06values\"\xef\x01\n" +
+	"\x06values\x18\x01 \x03(\x02R\x06values\"\xa2\x02\n" +
 	"\rSearchRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
@@ -1465,9 +1538,12 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\x0fconversation_id\x18\x03 \x01(\tH\x01R\x0econversationId\x88\x01\x01\x12\x14\n" +
 	"\x04text\x18\x04 \x01(\tH\x00R\x04text\x12+\n" +
 	"\x06vector\x18\x05 \x01(\v2\x11.memory.v1.VectorH\x00R\x06vector\x12\x13\n" +
-	"\x05top_k\x18\x06 \x01(\rR\x04topKB\a\n" +
+	"\x05top_k\x18\x06 \x01(\rR\x04topK\x12\x12\n" +
+	"\x04mode\x18\a \x01(\tR\x04mode\x12\x1d\n" +
+	"\n" +
+	"query_text\x18\b \x01(\tR\tqueryTextB\a\n" +
 	"\x05queryB\x12\n" +
-	"\x10_conversation_id\"\xd3\x02\n" +
+	"\x10_conversation_id\"\xdb\x03\n" +
 	"\x03Hit\x12\x19\n" +
 	"\bchunk_id\x18\x01 \x01(\x03R\achunkId\x12\x19\n" +
 	"\bevent_pk\x18\x02 \x01(\x03R\aeventPk\x12\x19\n" +
@@ -1482,7 +1558,13 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\bbyte_end\x18\n" +
 	" \x01(\rR\abyteEnd\x12\x12\n" +
 	"\x04text\x18\v \x01(\tR\x04text\x12\x14\n" +
-	"\x05score\x18\f \x01(\x02R\x05score\"\xbe\x02\n" +
+	"\x05score\x18\f \x01(\x02R\x05score\x12\x1d\n" +
+	"\n" +
+	"dense_rank\x18\r \x01(\rR\tdenseRank\x12!\n" +
+	"\flexical_rank\x18\x0e \x01(\rR\vlexicalRank\x12\x1f\n" +
+	"\vdense_score\x18\x0f \x01(\x02R\n" +
+	"denseScore\x12#\n" +
+	"\rlexical_score\x18\x10 \x01(\x02R\flexicalScore\"\xdd\x02\n" +
 	"\aTimings\x12\x19\n" +
 	"\btotal_ns\x18\x01 \x01(\x04R\atotalNs\x12\x19\n" +
 	"\bembed_ns\x18\x02 \x01(\x04R\aembedNs\x12\x1b\n" +
@@ -1499,8 +1581,11 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\x06gpu_ns\x18\n" +
 	" \x01(\x04R\x05gpuNs\x12\x1d\n" +
 	"\n" +
-	"batch_size\x18\v \x01(\rR\tbatchSize\"\xb7\x01\n" +
-	"\x0eSearchResponse\x12\"\n" +
+	"batch_size\x18\v \x01(\rR\tbatchSize\x12\x1d\n" +
+	"\n" +
+	"lexical_ns\x18\f \x01(\x04R\tlexicalNs\"\xcb\x01\n" +
+	"\x0eSearchResponse\x12\x12\n" +
+	"\x04mode\x18\x06 \x01(\tR\x04mode\x12\"\n" +
 	"\x04hits\x18\x01 \x03(\v2\x0e.memory.v1.HitR\x04hits\x12\x1a\n" +
 	"\beligible\x18\x02 \x01(\x04R\beligible\x12\x18\n" +
 	"\abackend\x18\x03 \x01(\tR\abackend\x12\x1d\n" +

@@ -56,6 +56,13 @@ func TestGRPC(t *testing.T) {
 	if _, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 1, Query: &pb.SearchRequest_Text{Text: "hi"}}); codeOf(err) != codes.Unavailable {
 		t.Errorf("text without provider: %v", err)
 	}
+	lr, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 3, Mode: "lexical", Query: &pb.SearchRequest_Text{Text: "hello"}})
+	if err != nil || lr.Mode != "lexical" || len(lr.Hits) != 1 || lr.Hits[0].LexicalRank != 1 || lr.Hits[0].Text != "hello" {
+		t.Fatalf("grpc lexical %v %v", lr, err)
+	}
+	if _, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 1, Mode: "fuzzy", Query: &pb.SearchRequest_Text{Text: "hi"}}); codeOf(err) != codes.InvalidArgument {
+		t.Errorf("bad mode: %v", err)
+	}
 	if _, err := c.DeleteEvent(ctx, &pb.DeleteEventRequest{Namespace: "ns", EventId: "nope"}); codeOf(err) != codes.NotFound {
 		t.Errorf("not found: %v", err)
 	}
