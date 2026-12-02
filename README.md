@@ -308,3 +308,7 @@ Out of scope so far: CUDA, ANN/HNSW, quantization, custom storage formats, agent
 - SQLite WAL / backup: https://sqlite.org/wal.html · https://sqlite.org/backup.html
 - Twelve-Factor: https://12factor.net/
 - gRPC Go: https://grpc.io/docs/languages/go/ · gorilla/mux: https://github.com/gorilla/mux
+
+## License
+
+MIT; see [`LICENSE.md`](LICENSE.md). The vendored SQLite amalgamation is public domain, and the nomic-embed-text tokenizer vocabulary is Apache-2.0.
