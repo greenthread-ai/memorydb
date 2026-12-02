@@ -47,6 +47,9 @@ message Event {
   // Event IDs in the same namespace this event replaces (newer fact): they
   // stay stored but are hidden from search unless include_superseded.
   repeated string supersedes = 10;
+  // Time to live in seconds from the server clock (0 = never expires).
+  // After expiry the event is deleted and never returned.
+  uint64 ttl_seconds = 11;
 }
 
 message AppendRequest {
@@ -55,6 +58,9 @@ message AppendRequest {
   repeated Event events = 3;
   // Embedding profile of precomputed vectors; must match the database.
   string profile_id = 4;
+  // Do not store an event whose role and exact text equal a live event in
+  // the namespace; its result has duplicate=true and the existing ID.
+  bool dedupe = 5;
 }
 
 message AppendResult {
@@ -62,6 +68,9 @@ message AppendResult {
   int64 event_pk = 2;
   repeated int64 chunk_ids = 3;
   bool replayed = 4;
+  // dedupe: not stored; duplicate_of is the existing event ID.
+  bool duplicate = 5;
+  string duplicate_of = 6;
 }
 
 message AppendResponse {

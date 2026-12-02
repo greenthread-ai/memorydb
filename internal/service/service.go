@@ -67,6 +67,11 @@ type Options struct {
 	MaxQueue         int    // callers allowed to wait for a slot
 	BackupDir        string // "" disables the Backup RPC
 	Now              func() time.Time
+	// Per-agent quota defaults (0 = unlimited); a token entry's non-zero
+	// max_events / max_bytes_per_day override them. They apply to writes
+	// with a known agent: the token's (auth on) or WithWriter (MCP).
+	QuotaMaxEvents   uint64
+	QuotaBytesPerDay uint64
 }
 
 // Service is safe for concurrent use.
@@ -85,6 +90,10 @@ type Service struct {
 	mu          sync.Mutex // guards inflight.Add against Drain
 	backup      string
 	now         func() time.Time
+	quotaEvents uint64
+	quotaBytes  uint64
+	expMu       sync.Mutex   // serialises sweeps with noteExpiry
+	nextExp     atomic.Int64 // earliest stored expiry (ms); 0 none; expiryUnknown before the first sweep
 }
 
 // New wraps an open database.
@@ -104,8 +113,10 @@ func New(db *memory.DB, o Options) *Service {
 	if o.RerankCandidates <= 0 {
 		o.RerankCandidates = 30
 	}
-	return &Service{db: db, emb: o.Embedder, rr: o.Reranker, authReq: o.AuthRequired, rerankCands: o.RerankCandidates, log: o.Logger, sem: make(chan struct{}, o.MaxInFlight),
-		maxQueue: int64(o.MaxQueue), backup: o.BackupDir, now: o.Now}
+	s := &Service{db: db, emb: o.Embedder, rr: o.Reranker, authReq: o.AuthRequired, rerankCands: o.RerankCandidates, log: o.Logger, sem: make(chan struct{}, o.MaxInFlight),
+		maxQueue: int64(o.MaxQueue), backup: o.BackupDir, now: o.Now, quotaEvents: o.QuotaMaxEvents, quotaBytes: o.QuotaBytesPerDay}
+	s.nextExp.Store(expiryUnknown)
+	return s
 }
 
 // admit applies bounded admission: at most MaxInFlight concurrent calls and
@@ -256,6 +267,12 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 			}
 		}
 		ev.Supersedes = e.GetSupersedes()
+		if ttl := e.GetTtlSeconds(); ttl > 0 {
+			if ttl > MaxTTLSeconds {
+				return nil, errf(KindInvalid, "event %d: ttl_seconds exceeds %d", i, MaxTTLSeconds)
+			}
+			ev.ExpiresAtMs = nowMs + int64(ttl)*1000
+		}
 		if len(e.GetChunks()) > memory.MaxChunksPerEvent {
 			return nil, errf(KindInvalid, "event %d: too many chunks", i)
 		}
@@ -287,14 +304,17 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 	if err := ctx.Err(); err != nil { // checked before native dispatch
 		return nil, err
 	}
-	res, err := s.db.Append(evs)
+	res, err := s.db.AppendWith(evs, s.appendOptions(ctx, nowMs, req.GetDedupe()))
 	if err != nil {
 		return nil, err
 	}
 	out := &pb.AppendResponse{ProfileId: profile}
 	for i, r := range res {
 		out.Results = append(out.Results, &pb.AppendResult{EventId: evs[i].EventID, EventPk: r.EventPK,
-			ChunkIds: r.ChunkIDs(), Replayed: r.Replayed})
+			ChunkIds: r.ChunkIDs(), Replayed: r.Replayed, Duplicate: r.Duplicate, DuplicateOf: r.DuplicateOf})
+		if evs[i].ExpiresAtMs > 0 && !r.Duplicate && !r.Replayed {
+			s.noteExpiry(evs[i].ExpiresAtMs)
+		}
 	}
 	return out, nil
 }
@@ -474,6 +494,10 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	if err := s.sweepIfDue(); err != nil { // expired events are deleted before any search sees them
 		release()
 		return nil, err
 	}

@@ -308,6 +308,9 @@ type Event struct {
 	// Supersedes lists event IDs in the same namespace that this event
 	// replaces: they stay stored but are hidden from search by default.
 	Supersedes []string
+	// ExpiresAtMs is the absolute expiry (UTC ms); 0 = never. Expired events
+	// are removed by DeleteExpired.
+	ExpiresAtMs int64
 }
 
 // AppendResult reports the stable IDs of an appended (or replayed) event.
@@ -316,6 +319,22 @@ type AppendResult struct {
 	FirstChunkID int64
 	ChunkCount   uint32
 	Replayed     bool
+	// Duplicate: with AppendOptions.Dedupe the event was not stored because
+	// a live event with the same namespace, role and text exists. The other
+	// fields describe that event; DuplicateOf is its event ID.
+	Duplicate   bool
+	DuplicateOf string
+}
+
+// AppendOptions control hygiene for one batch. Quotas are enforced inside
+// the append transaction and need a Writer; exceeding one fails the whole
+// batch with StatusResource.
+type AppendOptions struct {
+	Writer         string // identity recorded on new events; "" = none
+	NowMs          int64  // UTC ms for the quota day and dedupe expiry; 0 = wall clock
+	MaxEvents      uint64 // writer's stored events after the batch; 0 = unlimited
+	MaxBytesPerDay uint64 // writer's text bytes in NowMs's UTC day; 0 = unlimited
+	Dedupe         bool
 }
 
 // ChunkIDs returns the event's chunk IDs.
@@ -332,6 +351,11 @@ func (r AppendResult) ChunkIDs() []int64 {
 // with "committed" means the data is durable but the index will be rebuilt
 // before the next search; an identical retry then succeeds as a replay.
 func (d *DB) Append(events []Event) ([]AppendResult, error) {
+	return d.AppendWith(events, AppendOptions{})
+}
+
+// AppendWith is Append with hygiene options.
+func (d *DB) AppendWith(events []Event, o AppendOptions) ([]AppendResult, error) {
 	if len(events) == 0 {
 		return nil, &Error{Status: StatusInvalid, Message: "no events"}
 	}
@@ -364,6 +388,7 @@ func (d *DB) Append(events []Event) ([]AppendResult, error) {
 		}
 		ce.tokenizer = a.str(e.Tokenizer)
 		ce.profile_id = a.str(e.ProfileID)
+		ce.expires_at_ms = C.int64_t(e.ExpiresAtMs)
 		if len(e.Supersedes) > MaxSupersedes {
 			return nil, &Error{Status: StatusInvalid, Message: fmt.Sprintf("event %d: at most %d supersedes", i, MaxSupersedes)}
 		}
@@ -416,6 +441,18 @@ func (d *DB) Append(events []Event) ([]AppendResult, error) {
 	}
 	resSize := int(unsafe.Sizeof(C.mem_append_result{}))
 	cres := unsafe.Slice((*C.mem_append_result)(a.alloc(resSize*len(events))), len(events))
+	if o.Writer != "" {
+		if err := checkStrings("writer", o.Writer); err != nil {
+			return nil, err
+		}
+	}
+	copts := (*C.mem_append_options)(a.alloc(int(unsafe.Sizeof(C.mem_append_options{}))))
+	copts.struct_size = C.size_t(unsafe.Sizeof(C.mem_append_options{}))
+	copts.writer = a.optStr(o.Writer)
+	copts.now_ms = C.int64_t(o.NowMs)
+	copts.max_events = C.uint64_t(o.MaxEvents)
+	copts.max_bytes_per_day = C.uint64_t(o.MaxBytesPerDay)
+	copts.dedupe = C.bool(o.Dedupe)
 	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
 
 	d.mu.RLock()
@@ -423,7 +460,7 @@ func (d *DB) Append(events []Event) ([]AppendResult, error) {
 	if d.p == nil {
 		return nil, ErrClosed
 	}
-	st := C.mem_append(d.p, &cevs[0], C.uint32_t(len(events)), &cres[0], cerr)
+	st := C.mem_append_ex(d.p, &cevs[0], C.uint32_t(len(events)), copts, &cres[0], cerr)
 	if err := nativeErr(st, cerr); err != nil {
 		return nil, err
 	}
@@ -434,6 +471,8 @@ func (d *DB) Append(events []Event) ([]AppendResult, error) {
 			FirstChunkID: int64(cres[i].first_chunk_id),
 			ChunkCount:   uint32(cres[i].chunk_count),
 			Replayed:     bool(cres[i].replayed),
+			Duplicate:    bool(cres[i].duplicate),
+			DuplicateOf:  C.GoString(&cres[i].duplicate_of[0]),
 		}
 	}
 	return out, nil
@@ -688,6 +727,42 @@ func (d *DB) Delete(namespace, eventID string) error {
 		return ErrClosed
 	}
 	return nativeErr(C.mem_delete(d.p, ns, id, cerr), cerr)
+}
+
+// DeleteExpired deletes events whose expiry is <= nowMs (0 = wall clock)
+// through the normal delete path, at most max (0 = all). It returns the number
+// deleted and the earliest remaining expiry (0 = none).
+func (d *DB) DeleteExpired(nowMs int64, max uint32) (deleted uint64, nextExpiryMs int64, err error) {
+	var cerr C.mem_error
+	var n C.uint64_t
+	var next C.int64_t
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.p == nil {
+		return 0, 0, ErrClosed
+	}
+	err = nativeErr(C.mem_delete_expired(d.p, C.int64_t(nowMs), C.uint32_t(max), &n, &next, &cerr), &cerr)
+	return uint64(n), int64(next), err
+}
+
+// WriterUsage reports a writer's stored events and the text bytes it wrote in
+// nowMs's UTC day (0 = wall clock).
+func (d *DB) WriterUsage(writer string, nowMs int64) (events, bytesToday uint64, err error) {
+	if err := checkStrings("writer", writer); err != nil {
+		return 0, 0, err
+	}
+	var a cArena
+	defer a.free()
+	w := a.str(writer)
+	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
+	var ev, b C.uint64_t
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.p == nil {
+		return 0, 0, ErrClosed
+	}
+	err = nativeErr(C.mem_writer_usage(d.p, w, C.int64_t(nowMs), &ev, &b, cerr), cerr)
+	return uint64(ev), uint64(b), err
 }
 
 // Stats is a snapshot of engine counters.

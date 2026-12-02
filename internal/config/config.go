@@ -43,6 +43,13 @@ type Config struct {
 	Rerank           rerank.Config
 	RerankCandidates int
 
+	// Per-agent quota defaults (0 = unlimited); token entries override.
+	QuotaMaxEvents   uint64
+	QuotaBytesPerDay uint64
+	// TTLSweepInterval is how often expired events are deleted in the
+	// background (searches also delete them on demand).
+	TTLSweepInterval time.Duration
+
 	// AuthFile enables bearer-token auth (JSON token file, see internal/auth).
 	AuthFile string
 	// TLSCert/TLSKey enable TLS on both listeners.
@@ -236,6 +243,9 @@ func LoadFrom(get Getenv) (*Config, error) {
 	}
 	c.MaxBodyBytes = int64(u64("MEMORY_MAX_BODY_BYTES", DefaultMaxBodyBytes))
 	c.RequestTimeout = dur("MEMORY_REQUEST_TIMEOUT", DefaultRequestTimeout)
+	c.QuotaMaxEvents = u64("MEMORY_QUOTA_MAX_EVENTS", 0)
+	c.QuotaBytesPerDay = u64("MEMORY_QUOTA_BYTES_PER_DAY", 0)
+	c.TTLSweepInterval = dur("MEMORY_TTL_SWEEP_INTERVAL", time.Minute)
 	c.MaxInFlight = posInt("MEMORY_MAX_INFLIGHT", DefaultMaxInFlight)
 	c.MaxQueue = posInt("MEMORY_MAX_QUEUE", DefaultMaxQueue)
 	c.DrainTimeout = dur("MEMORY_DRAIN_TIMEOUT", DefaultDrainTimeout)

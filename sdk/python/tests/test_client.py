@@ -8,14 +8,16 @@ import json
 import os
 import sys
 import tempfile
+import hashlib
 import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import memorydb  # noqa: E402
 from memorydb import (AlreadyExists, ConnectionFailed, Event, InvalidArgument, MemoryClient,  # noqa: E402
-                      NotFound, Unavailable, chunk)
+                      NotFound, PermissionDenied, ResourceExhausted, Unauthenticated, Unavailable, chunk)
 from memorydb.testing import start_memoryd  # noqa: E402
 
 
@@ -139,6 +141,19 @@ class LiveServerTest(unittest.TestCase):
         with self.assertRaises(NotFound):
             self.mem.remember("p2", "x", "y", chunks=[chunk("y", [1, 1, 1, 1])], supersedes=["missing"])
 
+    def test_dedupe_and_ttl(self) -> None:
+        a = self.mem.remember("dd", "a", "same words", role="alice", dedupe=True,
+                              chunks=[chunk("same words", [0, 1, 1, 0])])
+        b = self.mem.remember("dd", "b", "same words", role="alice", dedupe=True,
+                              chunks=[chunk("same words", [0, 1, 1, 0])])
+        self.assertFalse(a.duplicate)
+        self.assertTrue(b.duplicate)
+        self.assertEqual(b.event_id, "a")
+        self.mem.remember("dd", "t", "fleeting", ttl_seconds=1, chunks=[chunk("fleeting", [0, 0, 0, 1])])
+        self.assertIn("t", [h.event_id for h in self.mem.recall("dd", vector=[0, 0, 0, 1], k=5)])
+        time.sleep(1.2)
+        self.assertNotIn("t", [h.event_id for h in self.mem.recall("dd", vector=[0, 0, 0, 1], k=5)])
+
     def test_rerank_unavailable(self) -> None:
         self.mem.remember("rr", "r1", "billing uses postgres", chunks=[chunk("billing uses postgres", [1, 0, 1, 0])])
         res = self.mem.recall("rr", vector=[1, 0, 1, 0], query_text="billing", k=1)
@@ -207,6 +222,42 @@ class RetryTest(unittest.TestCase):
 
     def test_version(self) -> None:
         self.assertEqual(memorydb.__version__, "0.1.0")
+
+
+class AuthServerTest(unittest.TestCase):
+    """A memoryd with MEMORY_AUTH_FILE: tokens, isolation and per-token quotas."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory(prefix="memorydb-sdk-auth-")
+        cls.tokens = {"alice": "mdb_" + "a" * 64, "bob": "mdb_" + "b" * 64}
+        entries = [{"token_sha256": hashlib.sha256(cls.tokens["alice"].encode()).hexdigest(), "agent": "alice",
+                    "max_events": 1},
+                   {"token_sha256": hashlib.sha256(cls.tokens["bob"].encode()).hexdigest(), "agent": "bob"}]
+        auth = os.path.join(cls.tmp.name, "tokens.json")
+        with open(auth, "w") as f:
+            json.dump({"tokens": entries}, f)
+        os.chmod(auth, 0o600)
+        cls.srv = start_memoryd(os.path.join(cls.tmp.name, "auth.db"), dim=4,
+                                extra_env={"MEMORY_AUTH_FILE": auth})
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.srv.stop()
+        cls.tmp.cleanup()
+
+    def test_tokens_isolation_quota(self) -> None:
+        alice = MemoryClient(self.srv.url, token=self.tokens["alice"], retries=0)
+        bob = MemoryClient(self.srv.url, token=self.tokens["bob"], retries=0)
+        with self.assertRaises(Unauthenticated):
+            MemoryClient(self.srv.url, retries=0).recall("agent/alice", vector=[1, 0, 0, 0])
+        alice.remember("agent/alice", "a1", "alice note", chunks=[chunk("alice note", [1, 0, 0, 0])])
+        with self.assertRaises(PermissionDenied):
+            bob.recall("agent/alice", vector=[1, 0, 0, 0])
+        with self.assertRaises(ResourceExhausted) as cm:   # token entry max_events = 1
+            alice.remember("agent/alice", "a2", "second", chunks=[chunk("second", [0, 1, 0, 0])])
+        self.assertIn("quota", str(cm.exception))
+        self.assertEqual([h.event_id for h in alice.recall("agent/alice", vector=[1, 0, 0, 0])], ["a1"])
 
 
 if __name__ == "__main__":

@@ -70,6 +70,15 @@ func (h headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 // setup starts memoryd's real HTTP handler (with /mcp) over loopback.
 func setup(t *testing.T, withEmbedder bool) *httptest.Server {
 	t.Helper()
+	opts := service.Options{}
+	if withEmbedder {
+		opts.Embedder = bowEmbedder{}
+	}
+	return setupWith(t, opts)
+}
+
+func setupWith(t *testing.T, opts service.Options) *httptest.Server {
+	t.Helper()
 	db, err := memory.Open(memory.Options{Path: filepath.Join(t.TempDir(), "m.db"), Backend: memory.BackendCPU,
 		Profile: &memory.Profile{ID: "test", Dim: dim, Provider: "test", Model: "bow", Revision: "1",
 			Tokenizer: "test-words", Normalization: "l2-fp32"}})
@@ -78,10 +87,7 @@ func setup(t *testing.T, withEmbedder bool) *httptest.Server {
 	}
 	t.Cleanup(func() { db.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	opts := service.Options{Logger: log}
-	if withEmbedder {
-		opts.Embedder = bowEmbedder{}
-	}
+	opts.Logger = log
 	svc := service.New(db, opts)
 	h := httpapi.New(svc, httpapi.Options{MCP: Handler(svc, Options{Team: "team", Logger: log})})
 	srv := httptest.NewServer(h)
@@ -425,5 +431,34 @@ func TestRecallRerank(t *testing.T) {
 	off, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "release codename heron", "rerank": false})
 	if off.Reranked {
 		t.Fatal("rerank=false")
+	}
+}
+
+func TestRememberDedupeTTLQuota(t *testing.T) {
+	srv := setupWith(t, service.Options{Embedder: bowEmbedder{}, QuotaMaxEvents: 2})
+	alice := connect(t, srv, "alice", false)
+	first, res := call[RememberOut](t, alice, "remember", map[string]any{"text": "the build uses zig 0.13"})
+	if res.IsError || first.Duplicate {
+		t.Fatalf("first: %s", text(res))
+	}
+	again, res := call[RememberOut](t, alice, "remember", map[string]any{"text": "the build uses zig 0.13"})
+	if res.IsError || !again.Duplicate || again.EventID != first.EventID || !strings.Contains(text(res), "Already remembered") {
+		t.Fatalf("duplicate: %+v %s", again, text(res))
+	}
+	// Another agent writing the same words is a different author: stored.
+	bob := connect(t, srv, "bob", false)
+	if out, res := call[RememberOut](t, bob, "remember", map[string]any{"text": "the build uses zig 0.13", "scope": "team"}); res.IsError || out.Duplicate {
+		t.Fatalf("bob: %+v %s", out, text(res))
+	}
+	if _, res := call[RememberOut](t, alice, "remember", map[string]any{"text": "x", "ttl_days": -1}); !res.IsError {
+		t.Fatal("negative ttl accepted")
+	}
+	if out, res := call[RememberOut](t, alice, "remember", map[string]any{"text": "temporary scratch note", "ttl_days": 0.5}); res.IsError || out.Duplicate {
+		t.Fatalf("ttl remember: %s", text(res))
+	}
+	// alice has 2 stored notes (the duplicate stored nothing): quota reached.
+	if _, res := call[RememberOut](t, alice, "remember", map[string]any{"text": "one too many"}); !res.IsError ||
+		!strings.Contains(text(res), "RESOURCE") {
+		t.Fatalf("quota: %s", text(res))
 	}
 }

@@ -33,6 +33,16 @@ class InvalidArgument(MemoryDBError):
     status, code = 400, "INVALID_ARGUMENT"
 
 
+class Unauthenticated(MemoryDBError):
+    """401: missing or unknown bearer token (server runs with MEMORY_AUTH_FILE)."""
+    status, code = 401, "UNAUTHENTICATED"
+
+
+class PermissionDenied(MemoryDBError):
+    """403: the token may not access this namespace, is read-only, or is not admin."""
+    status, code = 403, "PERMISSION_DENIED"
+
+
 class NotFound(MemoryDBError):
     """404: the event does not exist in that namespace."""
     status, code = 404, "NOT_FOUND"
@@ -44,7 +54,7 @@ class AlreadyExists(MemoryDBError):
 
 
 class ResourceExhausted(MemoryDBError):
-    """429: memory budget, body size or queue limit reached (retryable for queue limits)."""
+    """429: quota, memory budget, body size or queue limit reached (retryable for queue limits)."""
     status, code = 429, "RESOURCE_EXHAUSTED"
 
 
@@ -70,6 +80,8 @@ class ConnectionFailed(MemoryDBError):
 
 _BY_STATUS: dict[int, type[MemoryDBError]] = {
     400: InvalidArgument,
+    401: Unauthenticated,
+    403: PermissionDenied,
     404: NotFound,
     409: AlreadyExists,
     429: ResourceExhausted,

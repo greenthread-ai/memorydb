@@ -113,7 +113,10 @@ type Event struct {
 	Tokenizer string `protobuf:"bytes,9,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
 	// Event IDs in the same namespace this event replaces (newer fact): they
 	// stay stored but are hidden from search unless include_superseded.
-	Supersedes    []string `protobuf:"bytes,10,rep,name=supersedes,proto3" json:"supersedes,omitempty"`
+	Supersedes []string `protobuf:"bytes,10,rep,name=supersedes,proto3" json:"supersedes,omitempty"`
+	// Time to live in seconds from the server clock (0 = never expires).
+	// After expiry the event is deleted and never returned.
+	TtlSeconds    uint64 `protobuf:"varint,11,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -218,13 +221,23 @@ func (x *Event) GetSupersedes() []string {
 	return nil
 }
 
+func (x *Event) GetTtlSeconds() uint64 {
+	if x != nil {
+		return x.TtlSeconds
+	}
+	return 0
+}
+
 type AppendRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	Namespace string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Events    []*Event               `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	// Embedding profile of precomputed vectors; must match the database.
-	ProfileId     string `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	ProfileId string `protobuf:"bytes,4,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	// Do not store an event whose role and exact text equal a live event in
+	// the namespace; its result has duplicate=true and the existing ID.
+	Dedupe        bool `protobuf:"varint,5,opt,name=dedupe,proto3" json:"dedupe,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -287,12 +300,22 @@ func (x *AppendRequest) GetProfileId() string {
 	return ""
 }
 
+func (x *AppendRequest) GetDedupe() bool {
+	if x != nil {
+		return x.Dedupe
+	}
+	return false
+}
+
 type AppendResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	EventPk       int64                  `protobuf:"varint,2,opt,name=event_pk,json=eventPk,proto3" json:"event_pk,omitempty"`
-	ChunkIds      []int64                `protobuf:"varint,3,rep,packed,name=chunk_ids,json=chunkIds,proto3" json:"chunk_ids,omitempty"`
-	Replayed      bool                   `protobuf:"varint,4,opt,name=replayed,proto3" json:"replayed,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	EventId  string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	EventPk  int64                  `protobuf:"varint,2,opt,name=event_pk,json=eventPk,proto3" json:"event_pk,omitempty"`
+	ChunkIds []int64                `protobuf:"varint,3,rep,packed,name=chunk_ids,json=chunkIds,proto3" json:"chunk_ids,omitempty"`
+	Replayed bool                   `protobuf:"varint,4,opt,name=replayed,proto3" json:"replayed,omitempty"`
+	// dedupe: not stored; duplicate_of is the existing event ID.
+	Duplicate     bool   `protobuf:"varint,5,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	DuplicateOf   string `protobuf:"bytes,6,opt,name=duplicate_of,json=duplicateOf,proto3" json:"duplicate_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -353,6 +376,20 @@ func (x *AppendResult) GetReplayed() bool {
 		return x.Replayed
 	}
 	return false
+}
+
+func (x *AppendResult) GetDuplicate() bool {
+	if x != nil {
+		return x.Duplicate
+	}
+	return false
+}
+
+func (x *AppendResult) GetDuplicateOf() string {
+	if x != nil {
+		return x.DuplicateOf
+	}
+	return ""
 }
 
 type AppendResponse struct {
@@ -1707,7 +1744,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\bbyte_end\x18\x02 \x01(\rR\abyteEnd\x12\x1f\n" +
 	"\vtoken_count\x18\x03 \x01(\rR\n" +
 	"tokenCount\x12\x16\n" +
-	"\x06vector\x18\x04 \x03(\x02R\x06vector\"\xd5\x02\n" +
+	"\x06vector\x18\x04 \x03(\x02R\x06vector\"\xf6\x02\n" +
 	"\x05Event\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12'\n" +
 	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\x12\x18\n" +
@@ -1721,20 +1758,25 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"supersedes\x18\n" +
 	" \x03(\tR\n" +
-	"supersedesB\x10\n" +
-	"\x0e_created_at_ms\"\x95\x01\n" +
+	"supersedes\x12\x1f\n" +
+	"\vttl_seconds\x18\v \x01(\x04R\n" +
+	"ttlSecondsB\x10\n" +
+	"\x0e_created_at_ms\"\xad\x01\n" +
 	"\rAppendRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12(\n" +
 	"\x06events\x18\x03 \x03(\v2\x10.memory.v1.EventR\x06events\x12\x1d\n" +
 	"\n" +
-	"profile_id\x18\x04 \x01(\tR\tprofileId\"}\n" +
+	"profile_id\x18\x04 \x01(\tR\tprofileId\x12\x16\n" +
+	"\x06dedupe\x18\x05 \x01(\bR\x06dedupe\"\xbe\x01\n" +
 	"\fAppendResult\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x19\n" +
 	"\bevent_pk\x18\x02 \x01(\x03R\aeventPk\x12\x1b\n" +
 	"\tchunk_ids\x18\x03 \x03(\x03R\bchunkIds\x12\x1a\n" +
-	"\breplayed\x18\x04 \x01(\bR\breplayed\"b\n" +
+	"\breplayed\x18\x04 \x01(\bR\breplayed\x12\x1c\n" +
+	"\tduplicate\x18\x05 \x01(\bR\tduplicate\x12!\n" +
+	"\fduplicate_of\x18\x06 \x01(\tR\vduplicateOf\"b\n" +
 	"\x0eAppendResponse\x121\n" +
 	"\aresults\x18\x01 \x03(\v2\x17.memory.v1.AppendResultR\aresults\x12\x1d\n" +
 	"\n" +

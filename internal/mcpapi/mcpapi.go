@@ -202,12 +202,16 @@ type RememberIn struct {
 	Conversation string   `json:"conversation,omitempty" jsonschema:"optional conversation or topic label used as a recall filter"`
 	Tags         []string `json:"tags,omitempty" jsonschema:"optional labels stored with the note"`
 	Supersedes   []string `json:"supersedes,omitempty" jsonschema:"event_ids (same scope) this note replaces, e.g. an outdated preference or decision; they are hidden from recall unless include_superseded"`
+	TTLDays      float64  `json:"ttl_days,omitempty" jsonschema:"optional time to live in days (e.g. 0.5, 7); after it the note is deleted and never recalled. Omit to keep it until forgotten"`
 }
 
 type RememberOut struct {
 	EventID string `json:"event_id"`
 	Scope   string `json:"scope"`
 	Chunks  int    `json:"chunks"`
+	// Duplicate: an identical note by you already exists in this scope;
+	// EventID is that note and nothing new was stored.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 type RecallIn struct {
@@ -317,6 +321,7 @@ func newServer(svc *service.Service, o Options, agent string, id *auth.Identity)
 		Annotations: &mcp.ToolAnnotations{Title: "Remember", DestructiveHint: boolp(false), OpenWorldHint: boolp(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in RememberIn) (*mcp.CallToolResult, RememberOut, error) {
 		ctx = withID(ctx)
+		ctx = service.WithWriter(ctx, agent) // per-agent quotas when auth is off
 		ns, err := sc.ns(in.Scope, in.Project)
 		if err != nil {
 			return nil, RememberOut{}, err
@@ -334,15 +339,23 @@ func newServer(svc *service.Service, o Options, agent string, id *auth.Identity)
 		if len(in.Supersedes) > 64 {
 			return nil, RememberOut{}, fmt.Errorf("supersedes lists at most 64 event_ids")
 		}
+		if in.TTLDays < 0 || in.TTLDays > service.MaxTTLSeconds/86400 {
+			return nil, RememberOut{}, fmt.Errorf("ttl_days must be between 0 and %d", service.MaxTTLSeconds/86400)
+		}
+		var ttl uint64
+		if in.TTLDays > 0 {
+			ttl = max(1, uint64(in.TTLDays*86400))
+		}
 		meta, _ := json.Marshal(map[string]any{"author": agent, "source": "mcp", "tags": in.Tags})
 		created := time.Now().UnixMilli()
 		id := newEventID()
 		resp, err := svc.Append(ctx, &pb.AppendRequest{
 			RequestId: id,
 			Namespace: ns,
+			Dedupe:    true,
 			Events: []*pb.Event{{
 				EventId: id, ConversationId: conv, Role: agent, Text: in.Text,
-				CreatedAtMs: &created, MetadataJson: string(meta), Supersedes: in.Supersedes,
+				CreatedAtMs: &created, MetadataJson: string(meta), Supersedes: in.Supersedes, TtlSeconds: ttl,
 			}},
 		})
 		if err != nil {
@@ -351,6 +364,11 @@ func newServer(svc *service.Service, o Options, agent string, id *auth.Identity)
 		out := RememberOut{EventID: id, Scope: sc.scopeOf(ns)}
 		if len(resp.GetResults()) == 1 {
 			out.Chunks = len(resp.GetResults()[0].GetChunkIds())
+		}
+		if r := resp.GetResults(); len(r) == 1 && r[0].GetDuplicate() {
+			out.EventID, out.Duplicate = r[0].GetDuplicateOf(), true
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
+				Text: fmt.Sprintf("Already remembered as %s (%s scope); nothing new stored.", out.EventID, out.Scope)}}}, out, nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
 			Text: fmt.Sprintf("Remembered as %s (%s scope, %d chunk(s)).", id, out.Scope, out.Chunks)}}}, out, nil

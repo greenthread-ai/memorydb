@@ -104,7 +104,8 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 	}
 
 	svc := service.New(db, service.Options{Embedder: emb, Reranker: rr, RerankCandidates: cfg.RerankCandidates, Logger: log, MaxInFlight: cfg.MaxInFlight,
-		MaxQueue: cfg.MaxQueue, BackupDir: cfg.BackupDir, AuthRequired: store != nil})
+		MaxQueue: cfg.MaxQueue, BackupDir: cfg.BackupDir, AuthRequired: store != nil,
+		QuotaMaxEvents: cfg.QuotaMaxEvents, QuotaBytesPerDay: cfg.QuotaBytesPerDay})
 
 	httpOpts := httpapi.Options{MaxBodyBytes: cfg.MaxBodyBytes, RequestTimeout: cfg.RequestTimeout, Auth: store}
 	if cfg.MCP {
@@ -155,6 +156,8 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(grpcSrv, hs)
 	hs.SetServingStatus(pb.MemoryService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+
+	go svc.RunSweeper(ctx, cfg.TTLSweepInterval)
 
 	errc := make(chan error, 2)
 	go func() {

@@ -283,3 +283,54 @@ func TestSupersedeAndWindow(t *testing.T) {
 		t.Fatal("window not found")
 	}
 }
+
+func TestHygiene(t *testing.T) {
+	db := openTest(t, BackendCPU)
+	const t0 = int64(1767225600000)
+	o := AppendOptions{Writer: "alice", NowMs: t0, MaxEvents: 2, MaxBytesPerDay: 1 << 20, Dedupe: true}
+	a := event("ns", "a", 1)
+	a.ExpiresAtMs = t0 + 100
+	res, err := db.AppendWith([]Event{a}, o)
+	if err != nil || res[0].Duplicate {
+		t.Fatalf("append: %+v %v", res, err)
+	}
+	b := event("ns", "b", 2) // same role and text as a
+	res, err = db.AppendWith([]Event{b}, o)
+	if err != nil || !res[0].Duplicate || res[0].DuplicateOf != "a" || res[0].EventPK != 1 || res[0].ChunkCount != 2 {
+		t.Fatalf("dedupe: %+v %v", res, err)
+	}
+	c := event("ns", "c", 3)
+	c.Text = []byte("different text entirely")
+	c.Chunks[1].ByteEnd = uint32(len(c.Text))
+	if _, err := db.AppendWith([]Event{c}, o); err != nil {
+		t.Fatal(err)
+	}
+	d := event("ns", "d", 4)
+	d.Text = []byte("third text, over quota")
+	d.Chunks[1].ByteEnd = uint32(len(d.Text))
+	if _, err := db.AppendWith([]Event{d}, o); StatusOf(err) != StatusResource || !strings.Contains(err.Error(), "quota") {
+		t.Fatalf("quota: %v", err)
+	}
+	if n, by, err := db.WriterUsage("alice", t0); err != nil || n != 2 || by == 0 {
+		t.Fatalf("usage %d %d %v", n, by, err)
+	}
+	if _, _, err := db.WriterUsage("", t0); StatusOf(err) != StatusInvalid {
+		t.Fatalf("empty writer: %v", err)
+	}
+	if _, err := db.AppendWith([]Event{d}, AppendOptions{MaxEvents: 1}); StatusOf(err) != StatusInvalid {
+		t.Fatalf("quota without writer: %v", err)
+	}
+	n, next, err := db.DeleteExpired(t0+100, 0)
+	if err != nil || n != 1 || next != 0 {
+		t.Fatalf("expire: %d %d %v", n, next, err)
+	}
+	r, err := db.Search(SearchRequest{Namespace: "ns", Query: vec(1), TopK: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range r.Hits {
+		if h.EventID == "a" {
+			t.Fatal("expired event returned")
+		}
+	}
+}

@@ -84,6 +84,7 @@ class Event:
     chunks: Sequence[Chunk] | None = None
     tokenizer: str | None = None
     supersedes: Sequence[str] | None = None
+    ttl_seconds: int = 0  # 0 = never expires; after it the event is deleted and never returned
 
     def to_json(self, now_ms: int) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -101,6 +102,8 @@ class Event:
             d["tokenizer"] = self.tokenizer or "external"
         if self.supersedes:
             d["supersedes"] = list(self.supersedes)
+        if self.ttl_seconds:
+            d["ttl_seconds"] = str(int(self.ttl_seconds))
         return d
 
 
@@ -110,6 +113,7 @@ class RememberResult:
     event_pk: int
     chunk_ids: list[int]
     replayed: bool
+    duplicate: bool = False   # dedupe: not stored; event_id is the existing event
 
 
 @dataclass(frozen=True)
@@ -179,7 +183,10 @@ class MemoryClient:
     """Client for one ``memoryd`` HTTP endpoint. Thread-safe (no shared mutable state)."""
 
     def __init__(self, url: str = "http://127.0.0.1:7700", *, timeout: float = 30.0,
-                 retries: int = 3, backoff: float = 0.05) -> None:
+                 retries: int = 3, backoff: float = 0.05, token: str | None = None) -> None:
+        """``token`` is a bearer token from ``memoryctl token add`` (servers with
+        MEMORY_AUTH_FILE); omit it for servers running without auth."""
+        self.token = token
         self.url = url.rstrip("/")
         self.timeout = timeout
         self.retries = retries
@@ -195,9 +202,11 @@ class MemoryClient:
         for attempt in range(self.retries + 1):
             if attempt:
                 time.sleep(self.backoff * (2 ** (attempt - 1)) * (0.5 + random.random()))
+            headers = {"Content-Type": "application/json", "X-Request-Id": rid}
+            if self.token:
+                headers["Authorization"] = "Bearer " + self.token
             req = urllib.request.Request(self.url + path, data=data, method=method,
-                                         headers={"Content-Type": "application/json",
-                                                  "X-Request-Id": rid})
+                                         headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     raw = resp.read()
@@ -207,7 +216,7 @@ class MemoryClient:
                     err = self._decode_error(e, rid)
                 finally:
                     e.close()
-                if e.code in (429, 503) and attempt < self.retries:
+                if e.code in (429, 503) and attempt < self.retries and "quota" not in str(err):
                     last = err
                     continue
                 raise err from None
@@ -235,25 +244,31 @@ class MemoryClient:
                  role: str = "user", ordinal: int = 0, created_at_ms: int | None = None,
                  metadata: dict[str, Any] | None = None, chunks: Sequence[Chunk] | None = None,
                  tokenizer: str | None = None, profile_id: str | None = None,
-                 supersedes: Sequence[str] | None = None) -> RememberResult:
+                 supersedes: Sequence[str] | None = None, ttl_seconds: int = 0,
+                 dedupe: bool = False) -> RememberResult:
         """Stores one raw event. Without ``chunks`` the server chunks and embeds the text
         (requires a configured embedding provider). Idempotent for identical retries.
         ``supersedes`` lists event IDs (same namespace) this event replaces; they are
-        hidden from recall unless ``include_superseded=True``."""
+        hidden from recall unless ``include_superseded=True``. ``ttl_seconds`` expires the
+        event; with ``dedupe`` an identical live event (same role and text) is not stored and
+        the result has ``duplicate=True`` and its ``event_id``."""
         ev = Event(event_id, text, conversation_id, role, ordinal, created_at_ms, metadata, chunks, tokenizer,
-                   supersedes)
-        return self.remember_many(namespace, [ev], profile_id=profile_id)[0]
+                   supersedes, ttl_seconds)
+        return self.remember_many(namespace, [ev], profile_id=profile_id, dedupe=dedupe)[0]
 
     def remember_many(self, namespace: str, events: Iterable[Event], *,
-                      profile_id: str | None = None) -> list[RememberResult]:
-        """Stores a batch atomically (all or nothing)."""
+                      profile_id: str | None = None, dedupe: bool = False) -> list[RememberResult]:
+        """Stores a batch atomically (all or nothing). Raises ResourceExhausted on quota."""
         now_ms = int(time.time() * 1000)  # fixed before the first attempt: retries stay identical
         body: dict[str, Any] = {"namespace": namespace, "events": [e.to_json(now_ms) for e in events]}
         if profile_id:
             body["profile_id"] = profile_id
+        if dedupe:
+            body["dedupe"] = True
         out = self._call("POST", "/v1/events", body)
-        return [RememberResult(r["event_id"], _i(r.get("event_pk")), [_i(c) for c in r.get("chunk_ids", [])],
-                               bool(r.get("replayed", False))) for r in out.get("results", [])]
+        return [RememberResult(r.get("duplicate_of") or r["event_id"], _i(r.get("event_pk")),
+                               [_i(c) for c in r.get("chunk_ids", [])], bool(r.get("replayed", False)),
+                               bool(r.get("duplicate", False))) for r in out.get("results", [])]
 
     def recall(self, namespace: str, *, text: str | None = None, vector: Sequence[float] | None = None,
                k: int = 10, conversation_id: str | None = None, mode: str | None = None,
