@@ -164,7 +164,29 @@ make demo-mcp
 - [ ] Phase 6 — Quotas, TTL sweeper, duplicate detection
 - [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
 
+### Status at loop stop (after 8daff76)
+
+- **Accomplished this run:**
+  - 77f6b22: Go module renamed to `github.com/greenthread-ai/memorydb` (go.mod, imports, proto `go_package`, regenerated `memory.pb.go`, Makefile `GOPKG`). Historical paths in `bench/results/*.json` were deliberately left as they are.
+  - Phase 5 completed:
+    - 1886355: checkpoint.
+    - c8ea4a0: config/TLS gate, memoryd auth+TLS wiring, `memoryctl token add|list|revoke`, HTTPS+gRPC isolation test.
+    - 0917dd7: MCP auth tests.
+  - Phase 6, engine half: 9ed0227 (ABI 8, schema 4, `tests/c/test_hygiene.c`). `make test`, `sanitize` and `tsan` all passed at that commit.
+- **Phase 6 is unticked on purpose.** Quotas, TTL and dedupe exist only in the C engine. Nothing is reachable through the Go binding, service, HTTP, gRPC, MCP or SDK yet, and there are no service-level tests with an injectable clock and no sweeper.
+- **Remaining:**
+  - Phase 6 service wiring and tests (see "Next step" at the end of Notes), then `make verify`.
+  - Phase 7: README; the full Verify block on a quiet machine; `make demo-mcp` with auth on (two tokens, project scope) recorded in `docs/mcp-demo.md`.
+- **Blockers:** none technical.
+- **Open user decisions:**
+  - Should text queries keep hybrid as the default? H3 was not met: on `fixtures/real`, hybrid R@10 is 0.848 vs 1.0 for dense.
+  - Confirm that global `Stats` stays open to any authenticated token.
+  - Confirm that the auth-off team namespace stays `MEMORY_MCP_TEAM` verbatim.
+- **Single best next step:** in `bindings/go/memory`, add `AppendOptions`/`AppendEx`, `Event.ExpiresAtMs`, `AppendResult.Duplicate`/`DuplicateOf`, `DeleteExpired` and `WriterUsage`, with binding tests. Then do the service wiring (clock, quotas → 429, sweep-before-search, sweeper goroutine), proto/HTTP/MCP (`ttl`, `duplicate`), and the SDK.
+
 ### Notes
+
+- **Stale-fact warning:** the first engine bullet below says the schema has one migration; that is historical. The schema is now at `user_version` 4 and the ABI at v8.
 
 - **Starting point:** V0.2 complete at 621da40; licence and gitignore in b6117b5; the V0.2 spec is archived as `docs/goal-v02.md`.
 - **Engine facts:**
