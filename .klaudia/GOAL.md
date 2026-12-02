@@ -126,7 +126,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [ ] Scopes: `private` (`agent/<name>`), `team` (`team/<team>` from the token, or `MEMORY_MCP_TEAM` when auth is off), and **`project`** (`project/<p>`, only projects listed for the agent).
   - Read-only agents cannot remember or forget (permission error).
   - The raw HTTP/gRPC API enforces the same namespace authorisation when auth is on.
-- [ ] Non-loopback listen addresses are allowed **only** with auth plus TLS configured (`MEMORY_TLS_CERT`/`KEY`); otherwise they are still rejected.
+- [x] Non-loopback listen addresses are allowed **only** with auth plus TLS configured (`MEMORY_TLS_CERT`/`KEY`); otherwise they are still rejected.
 - [ ] Tests:
   - token validation;
   - cross-agent/team/project isolation over HTTP, gRPC and MCP;
@@ -223,15 +223,8 @@ make demo-mcp
 - **Product consequence to raise with the user (do not re-scope H3):** text queries default to hybrid (Phase 1), which helps on LongMemEval but hurts small memories like `fixtures/real`. The likely cause is that OR-ing every query word, including stop words, gives noisy lexical candidates in tiny namespaces.
   - Options for a later, separately measured change: drop stop words or require at least k matching terms in the lexical query, or weight RRF towards dense, or keep the dense default.
   - Any such change needs a fresh evaluation run.
-- **Next step: Phase 5 (auth, project scope, read-only, TLS gate).**
-  1. `MEMORY_AUTH_FILE` (JSON) entries: `{token_sha256, agent, team, projects[], read_only, quotas?}`.
-  2. HTTP middleware and a gRPC interceptor that check `Authorization: Bearer` (constant-time comparison over the SHA-256) and put the identity in the context. MCP takes the identity from the token; reject a conflicting `X-Memory-Agent`.
-  3. Namespace authorisation in the service for the raw API when auth is on:
-     - `agent/<name>` is own only;
-     - `team/<team>`;
-     - `project/<p>` only if listed;
-     - other namespaces denied.
-  4. MCP scopes private/team/project (`project` arg).
-  5. `memoryctl token add|list|revoke`.
-  6. Non-loopback listeners only with auth plus `MEMORY_TLS_CERT`/`KEY`.
-  7. Tests over HTTP, gRPC and MCP.
+- **Phase 5 progress:**
+  - Checkpoint 1886355: `internal/auth` (JSON token file, SHA-256 only, constant-time compare, reload on change, `mdb_` tokens), service `authorize` (401/403; read-only cannot write; namespaces `agent/<a>`, `team/<t>`, listed `project/<p>` only; backup admin-only), HTTP bearer middleware on `/v1` and `/mcp` (health exempt), gRPC `AuthInterceptor`, MCP identity from the token with `X-Memory-Agent`/path conflicts rejected, scopes private|team|project|all.
+  - c8ea4a0: config `MEMORY_AUTH_FILE`, `MEMORY_TLS_CERT`/`KEY` (pair required; non-loopback only with auth+TLS, tested); memoryd opens the store, serves HTTPS and gRPC TLS, logs auth/tls; `memoryctl token add|list|revoke` (`-file` or `$MEMORY_AUTH_FILE`, prints token once, list shows a 12-hex id, revoke by `-id` prefix or `-agent`); `cmd/memoryd/auth_test.go` checks HTTPS+gRPC isolation (agent/team/project), read-only, 401s, admin-only backup, health exempt.
+  - Decision: global `Stats` stays open to any authenticated caller (aggregate counters only; MCP `stats` uses it for backend/profile).
+- **Next step (finish Phase 5):** MCP tests with auth on (`internal/mcpapi`): identity from token, conflicting `X-Memory-Agent` header and path rejected (403), team from token, project scope listed-only, read-only remember/forget denied, scope `all` covers private+team+projects, no-token 401; plus a check that auth-off behaviour is unchanged. Then tick the Phase 5 items and the Progress line.
