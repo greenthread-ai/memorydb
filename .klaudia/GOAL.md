@@ -141,9 +141,9 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [x] Tests for quotas, TTL expiry (with an injectable clock) and duplicates. `make verify` passes.
 
 ### Phase 6b — User decisions (2026-12-02), implement after Phase 6
-- [ ] **Default search mode is dense** for text queries in HTTP, gRPC, MCP `recall` and the SDK. `mode=hybrid|lexical` stays available. H3 stays recorded as not met; any later hybrid tuning (dense-weighted RRF, stop words) needs a fresh run of both suites before it can become the default again.
-- [ ] **With auth on, global `Stats` counters are admin-only.** Non-admin tokens still get the backend and profile fields (MCP `memory_stats` keeps working) plus counts for their own namespaces. Test it.
-- [ ] **The team namespace is `team/<name>` in both modes.** With auth off, `<name>` is `MEMORY_MCP_TEAM` (default `team`, giving `team/team`). Turning auth on with a matching token team then keeps team notes reachable. Assume existing V0.2 team notes are demo data: note the change in the README. Add a `memoryctl` move command only if the user asks.
+- [x] **Default search mode is dense** for text queries in HTTP, gRPC, MCP `recall` and the SDK. `mode=hybrid|lexical` stays available. H3 stays recorded as not met; any later hybrid tuning (dense-weighted RRF, stop words) needs a fresh run of both suites before it can become the default again.
+- [x] **With auth on, global `Stats` counters are admin-only.** Non-admin tokens still get the backend and profile fields (MCP `memory_stats` keeps working) plus counts for their own namespaces. Test it.
+- [x] **The team namespace is `team/<name>` in both modes.** With auth off, `<name>` is `MEMORY_MCP_TEAM` (default `team`, giving `team/team`). Turning auth on with a matching token team then keeps team notes reachable. Assume existing V0.2 team notes are demo data: note the change in the README. Add a `memoryctl` move command only if the user asks.
 - [ ] **Security stays opt-in; the default just works.** No token file, no TLS, loopback only. The README gets a "Securing MemoryDB" section covering:
   - when you need security;
   - creating tokens (`memoryctl token add`);
@@ -194,7 +194,13 @@ make demo-mcp
 - **Blockers:** none technical.
 - **User decisions (2026-12-02):** all three accepted; see Phase 6b. Security stays off by default with documentation on enabling it.
   - Insecure-by-default decided and implemented (see the amended Phase 5 item). The README trust-model bullets and env table were updated; the full "Securing MemoryDB" section is still Phase 6b.
-- **Single best next step:** Phase 6b, starting with the dense default for text queries (service default + MCP recall + SDK docs; update tests that assume hybrid), then admin-only global stats, `team/<name>` in both modes, and the README "Securing MemoryDB" section (can fold into Phase 7 README work).
+- **Phase 6b code done** (e73ba9d): dense default (service `searchMode`, MCP `recall`, proto and SDK docs; tests updated); global `Stats` under auth for non-admins returns only dim/profile/backend/abi with `redacted: true` (proto field 27; tested in `cmd/memoryd/auth_test.go`); MCP team namespace `team/<name>` with auth off (`MEMORY_MCP_TEAM` must be a valid name); the demo script and README env table were updated. `make test` and `make sdk-test` pass.
+- **Single best next step:** the README pass, which closes the last Phase 6b item and the Phase 7 README item together. It needs:
+  - search modes (dense default; hybrid/lexical; rerank; recency; supersede; context);
+  - a "Securing MemoryDB" section (opt-in auth, tokens, scopes, read-only, TLS, `MEMORY_REQUIRE_SECURE`, production warning);
+  - quotas, TTL and dedupe;
+  - the evaluation results with H3 not met.
+  Then re-run `make demo-mcp` with auth on and record it in `docs/mcp-demo.md`; then the quiet-machine Verify block.
 
 ### Notes
 
