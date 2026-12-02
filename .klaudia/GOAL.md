@@ -1,6 +1,6 @@
 # MemoryDB — V0.3 Goal Spec: retrieval quality and safe sharing
 
-Status: in progress | Target: Apple Silicon M2 Air, 16 GB | Predecessors: V0 (`docs/goal-v0.md`), V0.1 (`docs/goal-v01.md`), V0.2 (`docs/goal-v02.md`)
+Status: complete (2026-12-02, see Progress) | Target: Apple Silicon M2 Air, 16 GB | Predecessors: V0 (`docs/goal-v0.md`), V0.1 (`docs/goal-v01.md`), V0.2 (`docs/goal-v02.md`)
 
 ## Objective
 
@@ -16,6 +16,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - Existing V0–V0.2 behaviour and defaults are unchanged unless a criterion says otherwise.
   - Dense-only search stays available (`mode=dense`).
   - With auth unconfigured, V0.2 behaviour is exactly preserved (single trust domain).
+  - *Amended by user decisions (2026-12-02, Phase 6b):* the default search mode is dense; with auth off the team namespace is `team/<MEMORY_MCP_TEAM>`; non-loopback listeners are allowed with a stdout warning (`MEMORY_REQUIRE_SECURE=1` restores the gate).
 - **Fixed evaluation discipline:**
   - Metrics, datasets (pinned revision plus SHA-256) and comparison baselines are fixed in this spec before results are seen.
   - Every quality claim compares variants **in the same run** on identical data.
@@ -41,6 +42,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [x] Exposure and defaults:
   - HTTP, gRPC, Python SDK and MCP `recall` expose `mode`.
   - **Text queries default to `hybrid`**; vector-only queries are `dense`.
+    - *Amended 2026-12-02 (Phase 6b, user decision after H3 was not met):* the default is now `dense` for all queries; hybrid is opt-in.
   - Results report per-hit dense and lexical ranks/scores.
 - [x] Tests:
   - correctness of each mode against a brute-force reference (lexical via a direct FTS5 query, fusion recomputed in the test);
@@ -210,4 +212,7 @@ make demo-mcp
   - `make demo-mcp` with auth passed at 4590ea9. Only docs and results changed after it.
   - **Caveat (quiet machine):** the machine was idle apart from a browser and the desktop (load average about 1.8–2.5). The correctness checks do not depend on load; the reported latencies are from that state and are informational.
   - **Caveat (stale benchmark):** the report notes that the V0 performance matrix (`make bench`, run a6ff59c) predates the V0.3 code changes. Re-running it is outside this spec's Verify block.
+- **Independent review (2026-12-02):** every spec-body item was rechecked against code and tests. Two follow-ups:
+  - The LongMemEval dataset licence (MIT) was missing from LICENSE.md's third-party notes, which the constraints require; it has been added.
+  - Notes recorded where the spec says "or": the token file is JSON only (spec: TOML or JSON); TTL is per remember/event with no per-scope default; `max_events` counts the writer's stored events, including superseded ones.
 - **Status:** every acceptance criterion is met.

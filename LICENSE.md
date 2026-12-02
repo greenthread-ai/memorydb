@@ -35,3 +35,9 @@ committed), pinned by Hugging Face revision and SHA-256 in `scripts/`:
 - nomic-embed-text-v1.5 GGUF (nomic-ai/nomic-embed-text-v1.5-GGUF) — Apache-2.0.
 - bge-small-en-v1.5 GGUF (ggml-org/bge-small-en-v1.5-Q8_0-GGUF) — MIT.
 - bge-reranker-v2-m3 GGUF (gpustack/bge-reranker-v2-m3-GGUF, Q8_0) — Apache-2.0.
+
+Evaluation data downloaded on demand into the git-ignored `bench/data/` directory
+(never committed), pinned by Hugging Face revision and SHA-256 in `bench/longmem/`:
+
+- LongMemEval, cleaned S split (xiaowu0162/longmemeval-cleaned,
+  `longmemeval_s_cleaned.json`) — MIT. Used only by `make bench-longmem`.
