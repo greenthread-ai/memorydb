@@ -200,9 +200,13 @@ make demo-mcp
   - MCP tools table (project scope, `supersedes`, `ttl_days`, duplicate, recall options);
   - new sections: Retrieval (modes, rerank, recency, supersede, context, why dense is the default), Securing MemoryDB (opt-in tokens, scopes, read-only, admin, MCP headers, TLS, `MEMORY_REQUIRE_SECURE`, production warning), Memory hygiene, and Long-memory evaluation (table, H1–H3, limits);
   - env table (rerank, quota and sweep vars), error table (401/403), SDK options and layout.
-- **Single best next step:** make `scripts/mcp-klaudia-demo.sh` (`make demo-mcp`) run with auth on:
-  - create two tokens with `memoryctl token add`, with a shared team and project;
-  - give each klaudia agent its `Authorization` header instead of `X-Memory-Agent`;
-  - check project-scope sharing and that a cross-agent private read is refused;
-  - run it live (needs klaudia + the embed server; stop the servers afterwards) and record it in `docs/mcp-demo.md`.
-  Then run the full Verify block on a quiet machine and tick Phase 7.
+- **demo-mcp with auth done** (4590ea9):
+  - two `memoryctl` tokens (team core, project apollo); klaudia agents send only `Authorization`;
+  - checks: 403 cross-agent and 401 no-token over HTTP, project-scope sharing, no tokens in the log;
+  - live PASS recorded in `docs/mcp-demo.md` (klaudia 2.1.66, claude-opus-5-5). The embed server was stopped afterwards.
+- **Single best next step (last criterion):** run the full Verify block on a quiet machine:
+  - `make doctor build test sanitize tsan test-metal verify sdk-test`;
+  - `bench-real` and `bench-longmem` with the embed and rerank servers;
+  - `make report`.
+
+  Then confirm `docs/decision.md` regenerates with the V0 gates unchanged and the long-memory section intact (results may differ slightly; record, don't tune). Stop the model servers, commit the results, tick the Phase 7 items, and only then reply `<goal-complete/>`.
