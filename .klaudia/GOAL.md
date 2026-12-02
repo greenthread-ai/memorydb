@@ -28,12 +28,12 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 ## Acceptance criteria
 
 ### Phase 1 — Hybrid lexical + dense search
-- [ ] Engine keeps an FTS5 index of every chunk's exact text.
+- [x] Engine keeps an FTS5 index of every chunk's exact text.
   - Rowid = chunk ID; tokenizer `unicode61 remove_diacritics 2`.
   - Maintained in the same transaction as append and delete.
   - Migration v2 backfills existing databases.
   - A rebuild from SQLite reproduces it.
-- [ ] Search modes `dense` | `lexical` | `hybrid`.
+- [x] Search modes `dense` | `lexical` | `hybrid`.
   - Namespace and conversation filters applied **before** ranking in every mode.
   - Lexical: BM25 over FTS5, user text safely quoted (no FTS query-syntax injection).
   - Hybrid: reciprocal rank fusion (k = 60) of the dense and lexical top-N (N = max(50, 5·k)), deterministic tie-break by chunk ID.
@@ -42,7 +42,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - HTTP, gRPC, Python SDK and MCP `recall` expose `mode`.
   - **Text queries default to `hybrid`**; vector-only queries are `dense`.
   - Results report per-hit dense and lexical ranks/scores.
-- [ ] Tests:
+- [x] Tests:
   - correctness of each mode against a brute-force reference (lexical via a direct FTS5 query, fusion recomputed in the test);
   - filter-before-rank isolation;
   - FTS syntax injection;
@@ -144,9 +144,21 @@ make demo-mcp
   - Chunks store byte offsets into `events.text`; the FTS content is the chunk span.
   - Search runs: pin snapshot, score (batched), top-k, hydrate on a pooled read connection. Lexical candidates come from SQLite on the read connection, filtered by namespace and conversation through a join.
 - **Local llama.cpp build:** `llama-server --help` lists `--reranking`/`--rerank` and `--pooling rank`. Verify the endpoint (`/v1/rerank`) and pick a pinned GGUF reranker (e.g. bge-reranker-v2-m3) in Phase 3.
-- **Next step:** Phase 1.
-  1. Migration v2 adds `chunks_fts` (FTS5, contentless or external-content) and backfills from `events.text` spans.
-  2. Maintain it in the append/delete transactions.
-  3. Add a lexical candidate query (BM25, namespace/conversation join) on the reader pool.
-  4. Extend `mem_search_request` with `query_text` and `mode`; implement RRF in the engine.
-  5. Tests, then service/HTTP/gRPC/SDK/MCP plumbing.
+- **Phase 1 engine done (b0b8b4e):**
+  - Migration v2 adds `chunks_fts` (contentless FTS5 with deletes, backfilled).
+  - Index rows are maintained in the append/delete transactions.
+  - Modes dense/lexical/hybrid in `mem_search_request`, ABI v5. Old-ABI callers fall back to dense.
+  - Lexical BM25 runs on the reader pool, with namespace and conversation joined before ranking.
+  - Hybrid is reciprocal rank fusion (k=60, N=max(50,5k)).
+  - Per-hit `dense_rank`/`lexical_rank`/`dense_score`/`lexical_score`; `timings.lexical_ns`.
+  - `tests/c/test_lexical.c` (6,409 checks) is in `make test` and `sanitize`. All suites pass, including tsan and test-metal.
+  - Note: BM25 corpus statistics (IDF) are global to the database, not per namespace; only the ranked candidate set is per namespace.
+- **Build fix (same commit):** the Makefile exports `CGO_CFLAGS` with a hash of `include/memory.h`. Go's cache ignored the header change and the binding read hits with the old layout (segfault). Use make targets for Go builds.
+- **Next step: Phase 1 exposure (remaining criterion).**
+  1. Go binding: `SearchRequest.Mode`/`Text` and `Hit.DenseRank`/`LexicalRank`/`DenseScore`/`LexicalScore`, `Timings.Lexical`.
+  2. Proto: `SearchRequest.mode` enum, plus hit fields and the timing.
+  3. Service: text queries default to hybrid; embed the query only for dense/hybrid; vector-only queries are dense; `mode=lexical` with a vector is invalid.
+  4. HTTP/gRPC through the shared service.
+  5. Python SDK `recall(..., mode=)`.
+  6. MCP `recall.mode` (default hybrid).
+  7. Tests at each layer.
