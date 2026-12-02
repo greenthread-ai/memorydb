@@ -19,11 +19,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	"github.com/nickglynn/memorydb/internal/auth"
-	"github.com/nickglynn/memorydb/internal/embed"
-	"github.com/nickglynn/memorydb/internal/rerank"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/auth"
+	"github.com/greenthread-ai/memorydb/internal/embed"
+	"github.com/greenthread-ai/memorydb/internal/rerank"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 // authorize checks the caller's identity when auth is required: it must be

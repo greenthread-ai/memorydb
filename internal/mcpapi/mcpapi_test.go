@@ -15,10 +15,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	"github.com/nickglynn/memorydb/internal/embed"
-	"github.com/nickglynn/memorydb/internal/httpapi"
-	"github.com/nickglynn/memorydb/internal/service"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/embed"
+	"github.com/greenthread-ai/memorydb/internal/httpapi"
+	"github.com/greenthread-ai/memorydb/internal/service"
 )
 
 const dim = 64

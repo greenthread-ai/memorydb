@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 // fakeReranker: score = (#query words in doc) - 2, so logits can be negative.

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	"github.com/nickglynn/memorydb/internal/service"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/service"
 )
 
 func setup(t *testing.T, budget uint64, maxBody int64) (*httptest.Server, *service.Service) {

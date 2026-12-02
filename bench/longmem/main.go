@@ -26,11 +26,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	"github.com/nickglynn/memorydb/internal/embed"
-	"github.com/nickglynn/memorydb/internal/rerank"
-	"github.com/nickglynn/memorydb/internal/service"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/embed"
+	"github.com/greenthread-ai/memorydb/internal/rerank"
+	"github.com/greenthread-ai/memorydb/internal/service"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 // Fixed design (GOAL.md Phase 4).

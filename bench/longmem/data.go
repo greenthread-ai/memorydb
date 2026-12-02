@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickglynn/memorydb/internal/embed"
+	"github.com/greenthread-ai/memorydb/internal/embed"
 )
 
 // ---- LongMemEval (cleaned, S) ----

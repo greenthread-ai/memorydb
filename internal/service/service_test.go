@@ -12,8 +12,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 func newTestService(t *testing.T, o Options) *Service {

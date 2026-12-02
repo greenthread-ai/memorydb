@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
 )
 
 func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }

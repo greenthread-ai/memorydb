@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 func TestGRPC(t *testing.T) {

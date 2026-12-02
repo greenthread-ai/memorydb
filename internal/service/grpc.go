@@ -6,9 +6,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/nickglynn/memorydb/internal/auth"
+	"github.com/greenthread-ai/memorydb/internal/auth"
 
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 // GRPC adapts Service to the generated gRPC interface. *Error implements

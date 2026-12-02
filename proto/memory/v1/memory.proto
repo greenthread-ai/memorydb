@@ -4,7 +4,7 @@ syntax = "proto3";
 
 package memory.v1;
 
-option go_package = "github.com/nickglynn/memorydb/proto/memory/v1;memoryv1";
+option go_package = "github.com/greenthread-ai/memorydb/proto/memory/v1;memoryv1";
 
 service MemoryService {
   // Atomically appends a batch of events in one namespace.

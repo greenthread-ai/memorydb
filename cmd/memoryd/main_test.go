@@ -13,9 +13,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/nickglynn/memorydb/internal/config"
-	"github.com/nickglynn/memorydb/internal/lockfile"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/internal/config"
+	"github.com/greenthread-ai/memorydb/internal/lockfile"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 func testConfig(t *testing.T) *config.Config {

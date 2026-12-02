@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	"github.com/nickglynn/memorydb/internal/embed"
-	"github.com/nickglynn/memorydb/internal/embed/wordpiece"
-	"github.com/nickglynn/memorydb/internal/rerank"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/embed"
+	"github.com/greenthread-ai/memorydb/internal/embed/wordpiece"
+	"github.com/greenthread-ai/memorydb/internal/rerank"
 )
 
 // Config is the complete runtime configuration.

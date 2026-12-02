@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickglynn/memorydb/internal/embed/wordpiece"
+	"github.com/greenthread-ai/memorydb/internal/embed/wordpiece"
 )
 
 // Ollama talks to a separately started Ollama server: POST /api/embed for

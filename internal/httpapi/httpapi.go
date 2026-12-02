@@ -14,9 +14,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickglynn/memorydb/internal/auth"
-	"github.com/nickglynn/memorydb/internal/service"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/internal/auth"
+	"github.com/greenthread-ai/memorydb/internal/service"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 // Options bounds request handling.

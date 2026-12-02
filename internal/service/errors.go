@@ -9,7 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
 )
 
 // Kind classifies errors; it is the single source of truth for HTTP and

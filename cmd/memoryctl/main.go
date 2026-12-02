@@ -26,13 +26,13 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
-	"github.com/nickglynn/memorydb/internal/config"
-	"github.com/nickglynn/memorydb/internal/embed"
-	"github.com/nickglynn/memorydb/internal/lockfile"
-	"github.com/nickglynn/memorydb/internal/rerank"
-	"github.com/nickglynn/memorydb/internal/service"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/config"
+	"github.com/greenthread-ai/memorydb/internal/embed"
+	"github.com/greenthread-ai/memorydb/internal/lockfile"
+	"github.com/greenthread-ai/memorydb/internal/rerank"
+	"github.com/greenthread-ai/memorydb/internal/service"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 func main() {

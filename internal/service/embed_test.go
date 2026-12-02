@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickglynn/memorydb/internal/embed"
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	"github.com/greenthread-ai/memorydb/internal/embed"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 // fakeEmbedder: one token per word; vector = bag of 4 hashed buckets.

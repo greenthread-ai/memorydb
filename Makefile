@@ -87,7 +87,7 @@ GO      ?= go
 # into it forces a recompile whenever the ABI changes.
 MEM_HEADER_HASH := $(shell shasum -a 256 include/memory.h | cut -c1-16)
 export CGO_CFLAGS := -O2 -g -DMEM_HEADER_HASH=$(MEM_HEADER_HASH)
-GOPKG   := github.com/nickglynn/memorydb
+GOPKG   := github.com/greenthread-ai/memorydb
 TOOLS   := $(CURDIR)/tools/bin
 # Pinned code-generation tools (installed into tools/bin by `make tools`).
 BUF_VERSION                := v1.75.0

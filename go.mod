@@ -1,4 +1,4 @@
-module github.com/nickglynn/memorydb
+module github.com/greenthread-ai/memorydb
 
 go 1.27.1
 

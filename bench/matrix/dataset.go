@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
 )
 
 // generatorVersion changes whenever generated data would change.

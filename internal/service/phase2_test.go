@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/nickglynn/memorydb/proto/memory/v1"
+	pb "github.com/greenthread-ai/memorydb/proto/memory/v1"
 )
 
 func TestRecencySupersedeContext(t *testing.T) {

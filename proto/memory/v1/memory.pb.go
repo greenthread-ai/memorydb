@@ -1879,7 +1879,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\x06Search\x12\x18.memory.v1.SearchRequest\x1a\x19.memory.v1.SearchResponse\x12L\n" +
 	"\vDeleteEvent\x12\x1d.memory.v1.DeleteEventRequest\x1a\x1e.memory.v1.DeleteEventResponse\x12:\n" +
 	"\x05Stats\x12\x17.memory.v1.StatsRequest\x1a\x18.memory.v1.StatsResponse\x12=\n" +
-	"\x06Backup\x12\x18.memory.v1.BackupRequest\x1a\x19.memory.v1.BackupResponseB8Z6github.com/nickglynn/memorydb/proto/memory/v1;memoryv1b\x06proto3"
+	"\x06Backup\x12\x18.memory.v1.BackupRequest\x1a\x19.memory.v1.BackupResponseB=Z;github.com/greenthread-ai/memorydb/proto/memory/v1;memoryv1b\x06proto3"
 
 var (
 	file_memory_v1_memory_proto_rawDescOnce sync.Once

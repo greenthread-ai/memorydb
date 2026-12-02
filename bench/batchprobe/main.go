@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/bindings/go/memory"
 )
 
 func main() {
