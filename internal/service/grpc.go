@@ -3,6 +3,11 @@ package service
 import (
 	"context"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+
+	"github.com/nickglynn/memorydb/internal/auth"
+
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
 
@@ -31,4 +36,25 @@ func (g *GRPC) Stats(ctx context.Context, r *pb.StatsRequest) (*pb.StatsResponse
 
 func (g *GRPC) Backup(ctx context.Context, r *pb.BackupRequest) (*pb.BackupResponse, error) {
 	return g.S.Backup(ctx, r)
+}
+
+// AuthInterceptor requires a bearer token in the "authorization" metadata and
+// puts the identity in the context (gRPC health checks are exempt).
+func AuthInterceptor(store *auth.Store) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+		if store == nil || info.FullMethod == "/grpc.health.v1.Health/Check" {
+			return h(ctx, req)
+		}
+		token := ""
+		if md, ok := metadata.FromIncomingContext(ctx); ok {
+			if v := md.Get("authorization"); len(v) > 0 {
+				token = auth.BearerToken(v[0])
+			}
+		}
+		id, err := store.Authenticate(token)
+		if err != nil {
+			return nil, &Error{Kind: KindUnauthenticated, Msg: err.Error()}
+		}
+		return h(auth.WithIdentity(ctx, id), req)
+	}
 }

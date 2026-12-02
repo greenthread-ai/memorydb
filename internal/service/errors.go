@@ -25,6 +25,8 @@ const (
 	KindUnavailable
 	KindDeadline
 	KindCanceled
+	KindUnauthenticated
+	KindPermissionDenied
 )
 
 var kindTable = map[Kind]struct {
@@ -32,14 +34,16 @@ var kindTable = map[Kind]struct {
 	http int
 	grpc codes.Code
 }{
-	KindInternal:    {"INTERNAL", http.StatusInternalServerError, codes.Internal},
-	KindInvalid:     {"INVALID_ARGUMENT", http.StatusBadRequest, codes.InvalidArgument},
-	KindConflict:    {"ALREADY_EXISTS", http.StatusConflict, codes.AlreadyExists},
-	KindNotFound:    {"NOT_FOUND", http.StatusNotFound, codes.NotFound},
-	KindResource:    {"RESOURCE_EXHAUSTED", http.StatusTooManyRequests, codes.ResourceExhausted},
-	KindUnavailable: {"UNAVAILABLE", http.StatusServiceUnavailable, codes.Unavailable},
-	KindDeadline:    {"DEADLINE_EXCEEDED", http.StatusGatewayTimeout, codes.DeadlineExceeded},
-	KindCanceled:    {"CANCELLED", 499, codes.Canceled},
+	KindInternal:         {"INTERNAL", http.StatusInternalServerError, codes.Internal},
+	KindInvalid:          {"INVALID_ARGUMENT", http.StatusBadRequest, codes.InvalidArgument},
+	KindConflict:         {"ALREADY_EXISTS", http.StatusConflict, codes.AlreadyExists},
+	KindNotFound:         {"NOT_FOUND", http.StatusNotFound, codes.NotFound},
+	KindResource:         {"RESOURCE_EXHAUSTED", http.StatusTooManyRequests, codes.ResourceExhausted},
+	KindUnavailable:      {"UNAVAILABLE", http.StatusServiceUnavailable, codes.Unavailable},
+	KindDeadline:         {"DEADLINE_EXCEEDED", http.StatusGatewayTimeout, codes.DeadlineExceeded},
+	KindCanceled:         {"CANCELLED", 499, codes.Canceled},
+	KindUnauthenticated:  {"UNAUTHENTICATED", http.StatusUnauthorized, codes.Unauthenticated},
+	KindPermissionDenied: {"PERMISSION_DENIED", http.StatusForbidden, codes.PermissionDenied},
 }
 
 func (k Kind) String() string       { return kindTable[k].name }

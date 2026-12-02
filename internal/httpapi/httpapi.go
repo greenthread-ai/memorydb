@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickglynn/memorydb/internal/auth"
 	"github.com/nickglynn/memorydb/internal/service"
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
@@ -25,6 +26,9 @@ type Options struct {
 	// MCP, if set, is served at /mcp and /mcp/{agent} (Model Context Protocol,
 	// streamable HTTP). Built by internal/mcpapi on the same service.
 	MCP http.Handler
+	// Auth, if set, requires "Authorization: Bearer <token>" on /v1 and /mcp
+	// (not /healthz or /readyz) and puts the identity in the request context.
+	Auth *auth.Store
 }
 
 type api struct {
@@ -47,14 +51,15 @@ func New(s *service.Service, o Options) http.Handler {
 	r.HandleFunc("/healthz", a.healthz).Methods(http.MethodGet)
 	r.HandleFunc("/readyz", a.readyz).Methods(http.MethodGet)
 	v1 := r.PathPrefix("/v1").Subrouter()
+	v1.Use(a.authenticate)
 	v1.Use(a.timeout)
 	v1.HandleFunc("/events", a.appendEvents).Methods(http.MethodPost)
 	v1.HandleFunc("/events/{id}", a.deleteEvent).Methods(http.MethodDelete)
 	v1.HandleFunc("/search", a.search).Methods(http.MethodPost)
 	v1.HandleFunc("/stats", a.stats).Methods(http.MethodGet)
 	if o.MCP != nil {
-		r.PathPrefix("/mcp").Handler(http.TimeoutHandler(o.MCP, o.RequestTimeout,
-			`{"error":{"code":"DEADLINE_EXCEEDED","message":"request timeout"}}`))
+		r.PathPrefix("/mcp").Handler(a.authenticate(http.TimeoutHandler(o.MCP, o.RequestTimeout,
+			`{"error":{"code":"DEADLINE_EXCEEDED","message":"request timeout"}}`)))
 	}
 	r.NotFoundHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, &service.Error{Kind: service.KindNotFound, Msg: "no such route"})
@@ -65,6 +70,22 @@ func New(s *service.Service, o Options) http.Handler {
 		_, _ = io.WriteString(w, `{"error":{"code":"METHOD_NOT_ALLOWED","message":"method not allowed"}}`)
 	})
 	return r
+}
+
+// authenticate enforces bearer tokens when auth is configured.
+func (a *api) authenticate(next http.Handler) http.Handler {
+	if a.opts.Auth == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, err := a.opts.Auth.Authenticate(auth.BearerToken(r.Header.Get("Authorization")))
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="memoryd"`)
+			writeErr(w, &service.Error{Kind: service.KindUnauthenticated, Msg: err.Error()})
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
+	})
 }
 
 func (a *api) timeout(next http.Handler) http.Handler {

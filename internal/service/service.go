@@ -20,10 +20,34 @@ import (
 	"unicode/utf8"
 
 	"github.com/nickglynn/memorydb/bindings/go/memory"
+	"github.com/nickglynn/memorydb/internal/auth"
 	"github.com/nickglynn/memorydb/internal/embed"
 	"github.com/nickglynn/memorydb/internal/rerank"
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
+
+// authorize checks the caller's identity when auth is required: it must be
+// authenticated, may only use its own namespaces, and must not be read-only
+// for writes. With auth off it allows everything (single trust domain).
+func (s *Service) authorize(ctx context.Context, namespace string, write bool) error {
+	if !s.authReq {
+		return nil
+	}
+	id := auth.FromContext(ctx)
+	if id == nil {
+		return errf(KindUnauthenticated, "a bearer token is required (Authorization: Bearer <token>)")
+	}
+	if write && id.ReadOnly {
+		return errf(KindPermissionDenied, "agent %s is read-only", id.Agent)
+	}
+	if namespace != "" && !id.CanAccess(namespace) {
+		return errf(KindPermissionDenied, "agent %s may not access namespace %q", id.Agent, namespace)
+	}
+	return nil
+}
+
+// AuthRequired reports whether calls need an authenticated identity.
+func (s *Service) AuthRequired() bool { return s.authReq }
 
 // MaxEventsPerAppend bounds one Append batch.
 const MaxEventsPerAppend = 10000
@@ -32,6 +56,10 @@ const MaxEventsPerAppend = 10000
 type Options struct {
 	Embedder embed.Embedder  // nil = precomputed vectors only
 	Reranker rerank.Reranker // nil = no reranking
+	// AuthRequired: every call must carry an auth.Identity in its context
+	// (set by the HTTP/gRPC front ends from a bearer token); namespaces are
+	// authorised per identity. False keeps the single-trust-domain behaviour.
+	AuthRequired bool
 	// RerankCandidates is the default number of top candidates reranked (30).
 	RerankCandidates int
 	Logger           *slog.Logger
@@ -47,6 +75,7 @@ type Service struct {
 	emb         embed.Embedder
 	rr          rerank.Reranker
 	rerankCands int
+	authReq     bool
 	log         *slog.Logger
 	sem         chan struct{}
 	waiting     atomic.Int64
@@ -75,7 +104,7 @@ func New(db *memory.DB, o Options) *Service {
 	if o.RerankCandidates <= 0 {
 		o.RerankCandidates = 30
 	}
-	return &Service{db: db, emb: o.Embedder, rr: o.Reranker, rerankCands: o.RerankCandidates, log: o.Logger, sem: make(chan struct{}, o.MaxInFlight),
+	return &Service{db: db, emb: o.Embedder, rr: o.Reranker, authReq: o.AuthRequired, rerankCands: o.RerankCandidates, log: o.Logger, sem: make(chan struct{}, o.MaxInFlight),
 		maxQueue: int64(o.MaxQueue), backup: o.BackupDir, now: o.Now}
 }
 
@@ -168,6 +197,9 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 		err = Classify(err)
 		s.observe("Append", req.GetRequestId(), start, err, "events", len(req.GetEvents()))
 	}()
+	if err := s.authorize(ctx, req.GetNamespace(), true); err != nil {
+		return nil, err
+	}
 	if err := checkID("namespace", req.GetNamespace()); err != nil {
 		return nil, err
 	}
@@ -343,6 +375,9 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 		err = Classify(err)
 		s.observe("Search", req.GetRequestId(), start, err, "top_k", req.GetTopK())
 	}()
+	if err := s.authorize(ctx, req.GetNamespace(), false); err != nil {
+		return nil, err
+	}
 	if err := checkID("namespace", req.GetNamespace()); err != nil {
 		return nil, err
 	}
@@ -586,6 +621,9 @@ func searchMode(m string, haveVector bool, text string) (memory.Mode, error) {
 func (s *Service) DeleteEvent(ctx context.Context, req *pb.DeleteEventRequest) (resp *pb.DeleteEventResponse, err error) {
 	start := time.Now()
 	defer func() { err = Classify(err); s.observe("DeleteEvent", req.GetRequestId(), start, err) }()
+	if err := s.authorize(ctx, req.GetNamespace(), true); err != nil {
+		return nil, err
+	}
 	if err := checkID("namespace", req.GetNamespace()); err != nil {
 		return nil, err
 	}
@@ -610,6 +648,9 @@ func (s *Service) DeleteEvent(ctx context.Context, req *pb.DeleteEventRequest) (
 func (s *Service) Stats(ctx context.Context, _ *pb.StatsRequest) (resp *pb.StatsResponse, err error) {
 	start := time.Now()
 	defer func() { err = Classify(err); s.observe("Stats", "", start, err) }()
+	if err := s.authorize(ctx, "", false); err != nil {
+		return nil, err
+	}
 	release, err := s.admit(ctx)
 	if err != nil {
 		return nil, err
@@ -635,6 +676,12 @@ func (s *Service) Stats(ctx context.Context, _ *pb.StatsRequest) (resp *pb.Stats
 func (s *Service) Backup(ctx context.Context, req *pb.BackupRequest) (resp *pb.BackupResponse, err error) {
 	start := time.Now()
 	defer func() { err = Classify(err); s.observe("Backup", req.GetRequestId(), start, err) }()
+	if err := s.authorize(ctx, "", false); err != nil {
+		return nil, err
+	}
+	if id := auth.FromContext(ctx); s.authReq && !id.Admin {
+		return nil, errf(KindPermissionDenied, "backup requires an admin token")
+	}
 	if s.backup == "" {
 		return nil, errf(KindUnavailable, "backup over RPC is disabled (set MEMORY_BACKUP_DIR or use memoryctl backup)")
 	}
@@ -655,6 +702,9 @@ func (s *Service) Backup(ctx context.Context, req *pb.BackupRequest) (resp *pb.B
 // EmbedQuery embeds a query text with the configured provider (query task
 // prefix). Lets a caller embed once and search several namespaces by vector.
 func (s *Service) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
+	if err := s.authorize(ctx, "", false); err != nil {
+		return nil, err
+	}
 	if s.emb == nil {
 		return nil, errf(KindUnavailable, "text queries require an embedding provider (MEMORY_EMBED_PROVIDER)")
 	}
@@ -677,6 +727,9 @@ func (s *Service) HasEmbedder() bool { return s.emb != nil }
 // NamespaceStats returns event and vector counts for one namespace.
 func (s *Service) NamespaceStats(ctx context.Context, namespace string) (events, vectors uint64, err error) {
 	if err := checkID("namespace", namespace); err != nil {
+		return 0, 0, err
+	}
+	if err := s.authorize(ctx, namespace, false); err != nil {
 		return 0, 0, err
 	}
 	release, err := s.admit(ctx)
