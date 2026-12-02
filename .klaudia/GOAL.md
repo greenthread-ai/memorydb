@@ -107,7 +107,7 @@ scripts/embed-server.sh start && make demo-mcp
   - **klaudia bug found:** `inputSchemaParam` in `pkg/agent/loop.go` drops `input_schema` for parameterless MCP tools, so the API rejects every request.
   - Workaround here: `memory_stats` has an optional `scope`, and a test asserts every tool has non-empty `properties`.
   - The bug was reported to the user and needs a fix in the klaudia repo (not changed here).
-- **Phase 3 done (9e83ce7):**
+- **Phase 3 done (4c16633):**
   - `sdk/python/pyproject.toml` and README; `pip install -e` verified in a fresh venv (pip fetches setuptools once to build).
   - Root README: MCP in the overview and V0.2 status, the 5-minute guide (commands verified verbatim on the default port, header and path identity), env vars `MEMORY_BATCH_MAX` / `MEMORY_MCP` / `MEMORY_MCP_TEAM`, the `demo-mcp` target, and the trust-model bullet.
   - Full Verify block PASS (`.run/verify-v02.log`): doctor, build, test (including the MCP tests), sanitize, tsan, test-metal, verify, sdk-test.
