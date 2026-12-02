@@ -72,19 +72,19 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [x] Exposed in HTTP, gRPC, SDK and MCP. Tests use a fake reranker plus a live test against the real one when running.
 
 ### Phase 4 — Public long-memory evaluation
-- [ ] `bench/longmem` (`make bench-longmem`): a pinned public long-term-conversational-memory benchmark (LongMemEval, or an equivalent with per-question evidence labels).
+- [x] `bench/longmem` (`make bench-longmem`): a pinned public long-term-conversational-memory benchmark (LongMemEval, or an equivalent with per-question evidence labels).
   - Downloaded on demand with revision plus SHA-256; licence recorded; not committed unless the licence allows.
   - Each question's history sessions are ingested **as raw events** (every turn verbatim) into a namespace per question.
   - Retrieval is scored against the evidence labels.
-- [ ] Fixed metrics: Recall@1/5/10, NDCG@10 and MRR, overall and per question type. Variants measured **in one run on identical ingested data**:
+- [x] Fixed metrics: Recall@1/5/10, NDCG@10 and MRR, overall and per question type. Variants measured **in one run on identical ingested data**:
   1. dense
   2. lexical
   3. hybrid
   4. hybrid + rerank
   5. hybrid + rerank + recency (fixed half-life of 30 days)
-- [ ] The same variants run on the existing `fixtures/real` suite.
-- [ ] Results go to `bench/results/<run-id>-longmem/` and a new section in `docs/decision.md` (V0 gates unchanged).
-- [ ] **Hypotheses**, recorded as met or not:
+- [x] The same variants run on the existing `fixtures/real` suite.
+- [x] Results go to `bench/results/<run-id>-longmem/` and a new section in `docs/decision.md` (V0 gates unchanged).
+- [x] **Hypotheses**, recorded as met or not:
   - hybrid ≥ dense on Recall@5 (LongMemEval);
   - hybrid + rerank > hybrid on Recall@1 (LongMemEval);
   - no variant regresses `fixtures/real` Recall@10 below 1.0 or MRR by more than 0.02 vs dense.
@@ -159,7 +159,7 @@ make demo-mcp
 - [x] Phase 1 — Hybrid lexical (FTS5/BM25) + dense search with RRF; modes; migration; tests
 - [x] Phase 2 — Supersede, recency ranking, conversation context window
 - [x] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
-- [ ] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
+- [x] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
 - [ ] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
 - [ ] Phase 6 — Quotas, TTL sweeper, duplicate detection
 - [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
@@ -210,12 +210,28 @@ make demo-mcp
   - No native slot is held during the provider call. Exposed in proto, HTTP, gRPC, MCP and SDK.
   - Live check with both real servers: the correct order, in 50 ms.
   - Both model servers are stopped after the run.
-- **Next step: Phase 4 (public long-memory evaluation).**
-  1. Pick the dataset: LongMemEval (`xiaowu0162/longmemeval` on HF; check licence and revision; the "S" variant has ~115k-token histories per question, ~500 questions, with evidence session/turn labels `has_answer`) or LoCoMo (licence: CC BY-NC?).
-  2. Pin the revision and SHA-256, download into `bench/data/longmem/` (git-ignored); don't commit unless the licence allows.
-  3. Build `bench/longmem` (Go): per question, ingest the history sessions as raw events (one per turn, verbatim) into a namespace per question via the service.
-  4. Run the 5 fixed variants in one run with identical data: dense, lexical, hybrid, hybrid+rerank, hybrid+rerank+recency(30 d).
-  5. Score Recall@1/5/10, NDCG@10 and MRR against the evidence turns or sessions, overall and per question type.
-  6. Also run the variants on `fixtures/real`.
-  7. Write `bench/results/<run-id>-longmem/` and add a `bench/report` section.
-  8. Watch time and memory: ~500 questions × ~50 sessions of embeddings is heavy. A fixed seeded subset may be needed; if so, fix it in the spec before running, not after seeing results.
+- **Phase 4 done (harness 3d0ef09, duplicate-session fix a0c074b, results and decision 5cb1d5a):**
+  - Official run `bench/results/20261202T011102Z-a0c074b-longmem` (60 questions, 29,866 turns, 45,521 chunks, 19 min); `docs/decision.md` has a long-memory section.
+  - **H1 met:** session R@5 is 1.0 for both dense and hybrid, a ceiling effect, so it doesn't discriminate.
+  - **H2 met:** session R@1 0.917 → 0.967 with rerank.
+  - **H3 NOT met:** on fixtures/real, hybrid R@10 0.848 and lexical 0.667 fall below dense 1.000; hybrid+rerank 1.000.
+  - **Other findings:**
+    - Rerank lowers turn-level R@1 (0.550 → 0.417).
+    - Rerank costs p50 2.4 s vs 24 ms for hybrid.
+    - Lexical alone is weak on preference questions (session R@5 0.60).
+  - **Duplicate sessions:** 13/500 LongMemEval haystacks repeat a session with the same content and another date. Both occurrences are ingested (an ingestion fix, not a design change).
+- **Product consequence to raise with the user (do not re-scope H3):** text queries default to hybrid (Phase 1), which helps on LongMemEval but hurts small memories like `fixtures/real`. The likely cause is that OR-ing every query word, including stop words, gives noisy lexical candidates in tiny namespaces.
+  - Options for a later, separately measured change: drop stop words or require at least k matching terms in the lexical query, or weight RRF towards dense, or keep the dense default.
+  - Any such change needs a fresh evaluation run.
+- **Next step: Phase 5 (auth, project scope, read-only, TLS gate).**
+  1. `MEMORY_AUTH_FILE` (JSON) entries: `{token_sha256, agent, team, projects[], read_only, quotas?}`.
+  2. HTTP middleware and a gRPC interceptor that check `Authorization: Bearer` (constant-time comparison over the SHA-256) and put the identity in the context. MCP takes the identity from the token; reject a conflicting `X-Memory-Agent`.
+  3. Namespace authorisation in the service for the raw API when auth is on:
+     - `agent/<name>` is own only;
+     - `team/<team>`;
+     - `project/<p>` only if listed;
+     - other namespaces denied.
+  4. MCP scopes private/team/project (`project` arg).
+  5. `memoryctl token add|list|revoke`.
+  6. Non-loopback listeners only with auth plus `MEMORY_TLS_CERT`/`KEY`.
+  7. Tests over HTTP, gRPC and MCP.
