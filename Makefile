@@ -1,4 +1,4 @@
-# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents bench-agents demo-mcp clean
+# MemoryDB build. Public targets: doctor build test test-metal sanitize tsan proto tools bench bench-real verify verify-ci report sdk-test demo-agents bench-agents demo-mcp bench-longmem clean
 # (later phases add: test-metal proto bench bench-real verify report)
 
 CC      ?= cc
@@ -78,7 +78,7 @@ TESTS := test_core test_parity test_delta test_concurrency test_lexical test_sup
 
 .SECONDARY:
 
-.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-large bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents demo-mcp
+.PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-large bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents demo-mcp bench-longmem
 
 GO      ?= go
 # Go's build cache does not track C headers outside a package directory, so a
@@ -144,6 +144,11 @@ bench-agents: go-build
 # (needs klaudia + model credentials + llama-server). See docs/mcp-demo.md.
 demo-mcp: go-build
 	scripts/mcp-klaudia-demo.sh
+
+# Public long-memory evaluation (LongMemEval cleaned S, fixed design in GOAL.md
+# Phase 4): needs scripts/embed-server.sh and scripts/rerank-server.sh running.
+bench-longmem: build/release/libmemory.a
+	$(GO) run -ldflags "$(GO_LDFLAGS)" ./bench/longmem
 
 # Real-mode quality evaluation: needs the local embedding provider
 # (scripts/embed-server.sh start). Never silently skipped.
