@@ -144,7 +144,7 @@ make demo-mcp
   - Chunks store byte offsets into `events.text`; the FTS content is the chunk span.
   - Search runs: pin snapshot, score (batched), top-k, hydrate on a pooled read connection. Lexical candidates come from SQLite on the read connection, filtered by namespace and conversation through a join.
 - **Local llama.cpp build:** `llama-server --help` lists `--reranking`/`--rerank` and `--pooling rank`. Verify the endpoint (`/v1/rerank`) and pick a pinned GGUF reranker (e.g. bge-reranker-v2-m3) in Phase 3.
-- **Phase 1 engine done (b0b8b4e):**
+- **Phase 1 engine done (9f3d3d8):**
   - Migration v2 adds `chunks_fts` (contentless FTS5 with deletes, backfilled).
   - Index rows are maintained in the append/delete transactions.
   - Modes dense/lexical/hybrid in `mem_search_request`, ABI v5. Old-ABI callers fall back to dense.
