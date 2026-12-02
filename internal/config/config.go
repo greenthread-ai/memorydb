@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/auth"
 	"github.com/greenthread-ai/memorydb/internal/embed"
 	"github.com/greenthread-ai/memorydb/internal/embed/wordpiece"
 	"github.com/greenthread-ai/memorydb/internal/rerank"
@@ -238,8 +239,8 @@ func LoadFrom(get Getenv) (*Config, error) {
 		errs = append(errs, "MEMORY_MCP: want on|off")
 	}
 	c.MCPTeam = str("MEMORY_MCP_TEAM", "team")
-	if len(c.MCPTeam) > memory.MaxIDBytes {
-		errs = append(errs, "MEMORY_MCP_TEAM: too long")
+	if !auth.ValidName(c.MCPTeam) {
+		errs = append(errs, "MEMORY_MCP_TEAM: want 1-64 of A-Z a-z 0-9 . _ - (team namespace is team/<name>)")
 	}
 	c.MaxBodyBytes = int64(u64("MEMORY_MAX_BODY_BYTES", DefaultMaxBodyBytes))
 	c.RequestTimeout = dur("MEMORY_REQUEST_TIMEOUT", DefaultRequestTimeout)

@@ -212,6 +212,14 @@ func TestAuthAndTLS(t *testing.T) {
 	if br, err := cl.Backup(as("root"), &pb.BackupRequest{}); err != nil || br.FileName == "" {
 		t.Errorf("grpc admin backup: %v %v", br, err)
 	}
+	// Database-wide stats: redacted for non-admins, full for admins.
+	if st, err := cl.Stats(as("alice"), &pb.StatsRequest{}); err != nil || !st.Redacted || st.Events != 0 ||
+		st.DbBytes != 0 || st.Backend == "" || st.ProfileId == "" {
+		t.Errorf("non-admin stats: %v %v", st, err)
+	}
+	if st, err := cl.Stats(as("root"), &pb.StatsRequest{}); err != nil || st.Redacted || st.Events != 3 {
+		t.Errorf("admin stats: %v %v", st, err)
+	}
 	// Health stays reachable without a token.
 	if _, err := healthpb.NewHealthClient(conn).Check(context.Background(), &healthpb.HealthCheckRequest{}); err != nil {
 		t.Errorf("grpc health: %v", err)

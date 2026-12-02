@@ -35,9 +35,10 @@ func TestSearchModeResolution(t *testing.T) {
 		wantMode string
 		wantKind Kind
 	}{
-		{"text defaults to hybrid", withEmb, text("QX-4417", ""), "hybrid", -1},
+		{"text defaults to dense", withEmb, text("QX-4417", ""), "dense", -1},
+		{"text hybrid on request", withEmb, text("QX-4417", "hybrid"), "hybrid", -1},
 		{"vector defaults to dense", withEmb, vector("", ""), "dense", -1},
-		{"vector + query_text defaults to hybrid", withEmb, vector("", "token"), "hybrid", -1},
+		{"vector + query_text defaults to dense", withEmb, vector("", "token"), "dense", -1},
 		{"lexical needs no embedder", noEmb, text("QX-4417", "lexical"), "lexical", -1},
 		{"lexical with vector + query_text", noEmb, vector("lexical", "rotated"), "lexical", -1},
 		{"hybrid vector + text needs no embedder", noEmb, vector("hybrid", "token"), "hybrid", -1},

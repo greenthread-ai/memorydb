@@ -210,7 +210,7 @@ func TestSearchModesJSON(t *testing.T) {
 	if top["text"] != "green tea" || top["dense_rank"].(float64) != 1 || top["lexical_rank"].(float64) != 1 {
 		t.Fatalf("hybrid top %v", top)
 	}
-	// Errors: unknown mode 400; text default (hybrid) without embedder 503.
+	// Errors: unknown mode 400; text default (dense) without embedder 503.
 	if c, m := do(t, "POST", srv.URL+"/v1/search", `{"namespace":"ns","text":"tea","mode":"fuzzy","top_k":1}`); c != 400 || errCode(m) != "INVALID_ARGUMENT" {
 		t.Fatalf("bad mode %d %v", c, m)
 	}

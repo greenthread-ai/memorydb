@@ -94,8 +94,8 @@ message SearchRequest {
   }
   // 1..100
   uint32 top_k = 6;
-  // "dense" | "lexical" | "hybrid". Default: "hybrid" for text queries,
-  // "dense" for vector queries. lexical needs no embedding provider.
+  // "dense" | "lexical" | "hybrid". Default: "dense" (text and vector
+  // queries). lexical needs no embedding provider.
   string mode = 7;
   // Lexical text to pair with a vector query (lexical/hybrid with a
   // precomputed vector). Ignored for text queries (the text is used).
@@ -225,6 +225,10 @@ message StatsResponse {
   uint64 delta_publishes = 24;
   uint64 submissions = 25;
   uint64 batched_queries = 26;
+  // True when auth is on and the caller is not admin: only dim, profile_id,
+  // backend*, and abi_version are filled; database-wide counters are zero.
+  // Use NamespaceStats for your own namespaces.
+  bool redacted = 27;
 }
 
 message BackupRequest {

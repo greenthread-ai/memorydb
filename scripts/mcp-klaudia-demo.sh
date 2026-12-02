@@ -79,11 +79,11 @@ CODENAME=<value or NONE> LOCKER=<value or NONE>" "$WORK/bob.jsonl"
 pass=1
 check() { if eval "$2"; then echo "  PASS  $1"; else echo "  FAIL  $1"; pass=0; fi; }
 check "alice called remember twice" "[ \$(grep -o 'mcp__memory__remember' '$WORK/alice.jsonl' | wc -l) -ge 2 ]"
-check "team fact stored in namespace team (HTTP API)" \
-  "curl -sf -X POST http://$HTTP/v1/search -d '{\"namespace\":\"team\",\"text\":\"release codename\",\"top_k\":3}' | grep -q '$CODENAME'"
+check "team fact stored in namespace team/team (HTTP API)" \
+  "curl -sf -X POST http://$HTTP/v1/search -d '{\"namespace\":\"team/team\",\"text\":\"release codename\",\"top_k\":3}' | grep -q '$CODENAME'"
 check "private fact stored in agent/alice only" \
   "curl -sf -X POST http://$HTTP/v1/search -d '{\"namespace\":\"agent/alice\",\"text\":\"locker code\",\"top_k\":3}' | grep -q '$PIN' && \
-   ! curl -sf -X POST http://$HTTP/v1/search -d '{\"namespace\":\"team\",\"text\":\"locker code\",\"top_k\":10}' | grep -q '$PIN'"
+   ! curl -sf -X POST http://$HTTP/v1/search -d '{\"namespace\":\"team/team\",\"text\":\"locker code\",\"top_k\":10}' | grep -q '$PIN'"
 check "bob called recall" "grep -q 'mcp__memory__recall' '$WORK/bob.jsonl'"
 check "bob's recall returned alice's team fact (author=alice)" "grep -q '$CODENAME' '$WORK/bob.jsonl' && grep -q 'author=alice' '$WORK/bob.jsonl'"
 check "alice's private fact never reached bob" "! grep -q '$PIN' '$WORK/bob.jsonl'"

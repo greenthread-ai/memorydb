@@ -123,7 +123,7 @@ make bench-real PROVIDER=ollama                  # same fixture and metrics thro
 `memoryd` serves the Model Context Protocol (streamable HTTP) at `http://127.0.0.1:7700/mcp`. Every agent that connects gets:
 
 - **private memory**: namespace `agent/<name>`, visible only to that agent;
-- **team memory**: namespace `team` (`MEMORY_MCP_TEAM`), shared by every agent.
+- **team memory**: namespace `team/<MEMORY_MCP_TEAM>` (default `team/team`), shared by every agent. With auth on, the team comes from each agent's token. (V0.2 stored team notes in the bare namespace `team`; those are no longer read.)
 
 **1. Start an embedding provider and `memoryd`.** Agents send plain text, so `memoryd` needs to embed it:
 
@@ -203,7 +203,7 @@ mem.forget("team", "e1")
 | `MEMORY_AUTO_GPU_MIN_ROWS` | `16384` | `auto` uses Metal for scans of at least this many vectors, the CPU below it |
 | `MEMORY_BATCH_MAX` | `0` (= 16) | Concurrent searches coalesced into one scoring pass when all lanes are busy; `1` disables batching |
 | `MEMORY_MCP` | `on` | Serve the MCP endpoint at `/mcp` and `/mcp/{agent}` on the HTTP listener (`off` to disable) |
-| `MEMORY_MCP_TEAM` | `team` | Namespace shared by every MCP agent (private memory is `agent/<name>`) |
+| `MEMORY_MCP_TEAM` | `team` | Team name for MCP agents with auth off; team memory is `team/<name>` (private memory is `agent/<name>`) |
 | `MEMORY_HTTP_ADDR` | `127.0.0.1:7700` | HTTP listener. Non-loopback is allowed and prints a stdout warning; see `MEMORY_REQUIRE_SECURE` |
 | `MEMORY_GRPC_ADDR` | `127.0.0.1:7701` | gRPC listener (`memory.v1.MemoryService`, plus gRPC health). Same rules as HTTP |
 | `MEMORY_AUTH_FILE` | (unset) | JSON token file; enables bearer-token auth on HTTP, gRPC and MCP. Manage with `memoryctl token add\|list\|revoke` |

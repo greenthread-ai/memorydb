@@ -87,7 +87,7 @@ func renderLongmem(dir string) string {
 	fmt.Fprintf(&b, "- Reranking: session R@1 %.3f → %.3f, but turn R@1 %.3f → %.3f, at p50 %.0f ms → %.0f ms. The reranker is better at picking the right conversation than the exact evidence turn, and it is expensive on this machine.\n",
 		h.Session.Recall1, hr.Session.Recall1, h.Turn.Recall1, hr.Turn.Recall1, h.LatencyP50, hr.LatencyP50)
 	if h.Fixture.Recall10 < d.Fixture.Recall10 {
-		fmt.Fprintf(&b, "- On the small fixtures/real suite, hybrid (R@10 %.3f) and lexical (%.3f) fall below dense (%.3f); hybrid+rerank recovers (%.3f). Hybrid is the default for text queries, so this matters for small memories.\n",
+		fmt.Fprintf(&b, "- On the small fixtures/real suite, hybrid (R@10 %.3f) and lexical (%.3f) fall below dense (%.3f); hybrid+rerank recovers (%.3f). Hybrid was the default for text queries when this was measured; as a result the default is now dense (user decision 2026-12-02).\n",
 			h.Fixture.Recall10, get("lexical").Fixture.Recall10, d.Fixture.Recall10, hr.Fixture.Recall10)
 	}
 	types := make([]string, 0)

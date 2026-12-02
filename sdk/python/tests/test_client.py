@@ -106,14 +106,16 @@ class LiveServerTest(unittest.TestCase):
         self.assertEqual(lex[0].event_id, "m1")
         self.assertEqual(lex[0].lexical_rank, 1)
         self.assertEqual(lex[0].dense_rank, 0)
-        hyb = self.mem.recall("modes", vector=[1, 1, 1, 0], query_text="QX-4417", k=3)
+        hyb = self.mem.recall("modes", vector=[1, 1, 1, 0], query_text="QX-4417", mode="hybrid", k=3)
         self.assertEqual(hyb.mode, "hybrid")
         self.assertEqual((hyb[0].dense_rank, hyb[0].lexical_rank), (1, 1))
+        default = self.mem.recall("modes", vector=[1, 1, 1, 0], query_text="QX-4417", k=3)
+        self.assertEqual(default.mode, "dense")  # dense is the default even with query_text
         dense = self.mem.recall("modes", vector=[1, 1, 1, 0], k=3)
         self.assertEqual(dense.mode, "dense")
         with self.assertRaises(ValueError):
             self.mem.recall("modes", text="x", mode="fuzzy")
-        with self.assertRaises(Unavailable):  # text defaults to hybrid; this server has no embedder
+        with self.assertRaises(Unavailable):  # text defaults to dense; this server has no embedder
             MemoryClient(self.srv.url, retries=0).recall("modes", text="QX-4417")
 
     def test_supersede_recency_context(self) -> None:

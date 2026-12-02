@@ -500,8 +500,8 @@ type SearchRequest struct {
 	Query isSearchRequest_Query `protobuf_oneof:"query"`
 	// 1..100
 	TopK uint32 `protobuf:"varint,6,opt,name=top_k,json=topK,proto3" json:"top_k,omitempty"`
-	// "dense" | "lexical" | "hybrid". Default: "hybrid" for text queries,
-	// "dense" for vector queries. lexical needs no embedding provider.
+	// "dense" | "lexical" | "hybrid". Default: "dense" (text and vector
+	// queries). lexical needs no embedding provider.
 	Mode string `protobuf:"bytes,7,opt,name=mode,proto3" json:"mode,omitempty"`
 	// Lexical text to pair with a vector query (lexical/hybrid with a
 	// precomputed vector). Ignored for text queries (the text is used).
@@ -1367,8 +1367,12 @@ type StatsResponse struct {
 	DeltaPublishes    uint64                 `protobuf:"varint,24,opt,name=delta_publishes,json=deltaPublishes,proto3" json:"delta_publishes,omitempty"`
 	Submissions       uint64                 `protobuf:"varint,25,opt,name=submissions,proto3" json:"submissions,omitempty"`
 	BatchedQueries    uint64                 `protobuf:"varint,26,opt,name=batched_queries,json=batchedQueries,proto3" json:"batched_queries,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// True when auth is on and the caller is not admin: only dim, profile_id,
+	// backend*, and abi_version are filled; database-wide counters are zero.
+	// Use NamespaceStats for your own namespaces.
+	Redacted      bool `protobuf:"varint,27,opt,name=redacted,proto3" json:"redacted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatsResponse) Reset() {
@@ -1581,6 +1585,13 @@ func (x *StatsResponse) GetBatchedQueries() uint64 {
 		return x.BatchedQueries
 	}
 	return 0
+}
+
+func (x *StatsResponse) GetRedacted() bool {
+	if x != nil {
+		return x.Redacted
+	}
+	return false
 }
 
 type BackupRequest struct {
@@ -1871,7 +1882,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x19\n" +
 	"\bevent_id\x18\x03 \x01(\tR\aeventId\"\x15\n" +
 	"\x13DeleteEventResponse\"\x0e\n" +
-	"\fStatsRequest\"\x8e\a\n" +
+	"\fStatsRequest\"\xaa\a\n" +
 	"\rStatsResponse\x12\x16\n" +
 	"\x06events\x18\x01 \x01(\x04R\x06events\x12\x16\n" +
 	"\x06chunks\x18\x02 \x01(\x04R\x06chunks\x12\x18\n" +
@@ -1905,7 +1916,8 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\vcompactions\x18\x17 \x01(\x04R\vcompactions\x12'\n" +
 	"\x0fdelta_publishes\x18\x18 \x01(\x04R\x0edeltaPublishes\x12 \n" +
 	"\vsubmissions\x18\x19 \x01(\x04R\vsubmissions\x12'\n" +
-	"\x0fbatched_queries\x18\x1a \x01(\x04R\x0ebatchedQueries\".\n" +
+	"\x0fbatched_queries\x18\x1a \x01(\x04R\x0ebatchedQueries\x12\x1a\n" +
+	"\bredacted\x18\x1b \x01(\bR\bredacted\".\n" +
 	"\rBackupRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\"-\n" +

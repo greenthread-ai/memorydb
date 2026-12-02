@@ -236,7 +236,7 @@ func TestSharedTeamPrivateIsolationAndForget(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 	tst, _ := call[StatsOut](t, alice, "memory_stats", map[string]any{"scope": "team"})
-	if tst.Private != nil || tst.Team == nil || tst.Team.Namespace != "team" {
+	if tst.Private != nil || tst.Team == nil || tst.Team.Namespace != "team/team" {
 		t.Fatalf("team-scope stats %+v", tst)
 	}
 }
@@ -313,9 +313,13 @@ func TestRecallModes(t *testing.T) {
 		lex.Passages[0].LexicalRank != 1 {
 		t.Fatalf("lexical recall %+v %q", lex, text(res))
 	}
-	hyb, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "QX-4417-ZETA"})
+	def, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "QX-4417-ZETA"})
+	if def.Mode != "dense" {
+		t.Fatalf("default recall mode %+v", def)
+	}
+	hyb, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "QX-4417-ZETA", "mode": "hybrid"})
 	if hyb.Mode != "hybrid" || len(hyb.Passages) == 0 || !strings.Contains(hyb.Passages[0].Text, "QX-4417-ZETA") {
-		t.Fatalf("hybrid (default) recall %+v", hyb)
+		t.Fatalf("hybrid recall %+v", hyb)
 	}
 	_, bad := call[RecallOut](t, a, "recall", map[string]any{"query": "x", "mode": "fuzzy"})
 	if !bad.IsError || !strings.Contains(text(bad), "mode") {

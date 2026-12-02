@@ -256,7 +256,7 @@ func TestAuthOffUnchanged(t *testing.T) {
 	}
 	cs := connect(t, srv, "alice", false)
 	st, res := call[StatsOut](t, cs, "memory_stats", map[string]any{})
-	if res.IsError || st.Agent != "alice" || st.Team == nil || st.Team.Namespace != "team" {
+	if res.IsError || st.Agent != "alice" || st.Team == nil || st.Team.Namespace != "team/team" {
 		t.Fatalf("auth-off stats: %+v %s", st, text(res))
 	}
 	if _, res := call[RememberOut](t, cs, "remember", map[string]any{"text": "free project", "scope": "project", "project": "any"}); res.IsError {

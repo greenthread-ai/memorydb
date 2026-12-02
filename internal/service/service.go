@@ -618,15 +618,12 @@ func applyRecency(hits []*pb.Hit, halfLifeDays float64, now time.Time) {
 	})
 }
 
-// searchMode resolves the requested mode against the query shape: text
-// queries default to hybrid, vector queries to dense; lexical and hybrid
-// need text (the query text, or query_text beside a vector).
+// searchMode resolves the requested mode. The default is dense for every
+// query (hybrid lost recall on small memories, see docs/decision.md H3);
+// lexical and hybrid need text (the query text, or query_text beside a vector).
 func searchMode(m string, haveVector bool, text string) (memory.Mode, error) {
 	if m == "" {
-		if haveVector && text == "" {
-			return memory.ModeDense, nil
-		}
-		return memory.ModeHybrid, nil
+		return memory.ModeDense, nil
 	}
 	mode, err := memory.ParseMode(m)
 	if err != nil {
@@ -683,6 +680,12 @@ func (s *Service) Stats(ctx context.Context, _ *pb.StatsRequest) (resp *pb.Stats
 	st, err := s.db.Stats()
 	if err != nil {
 		return nil, err
+	}
+	if id := auth.FromContext(ctx); s.authReq && !id.Admin {
+		// Database-wide counters span every tenant: admin only.
+		return &pb.StatsResponse{Dim: st.Dim, ProfileId: st.ProfileID, Backend: st.Backend,
+			BackendReason: st.BackendReason, BackendDevice: st.BackendDevice,
+			AbiVersion: memory.ABIVersion(), Redacted: true}, nil
 	}
 	return &pb.StatsResponse{Events: st.Events, Chunks: st.Chunks, Vectors: st.Vectors, Dim: st.Dim,
 		ProfileId: st.ProfileID, Backend: st.Backend, BackendReason: st.BackendReason,

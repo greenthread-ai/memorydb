@@ -257,6 +257,6 @@ From `bench/results/20261202T011102Z-a0c074b-longmem`: LongMemEval cleaned S (`x
 - Session-level Recall@5 is at its ceiling (1.0) for dense and hybrid on this subset, so H1 cannot discriminate between them; Recall@1, NDCG and MRR are the informative metrics.
 - Hybrid vs dense: session R@1 0.917 vs 0.850, turn R@1 0.550 vs 0.433.
 - Reranking: session R@1 0.917 → 0.967, but turn R@1 0.550 → 0.417, at p50 24 ms → 2415 ms. The reranker is better at picking the right conversation than the exact evidence turn, and it is expensive on this machine.
-- On the small fixtures/real suite, hybrid (R@10 0.848) and lexical (0.667) fall below dense (1.000); hybrid+rerank recovers (1.000). Hybrid is the default for text queries, so this matters for small memories.
+- On the small fixtures/real suite, hybrid (R@10 0.848) and lexical (0.667) fall below dense (1.000); hybrid+rerank recovers (1.000). Hybrid was the default for text queries when this was measured; as a result the default is now dense (user decision 2026-12-02).
 - Lexical alone misses at session R@5 on: single-session-preference 0.60.
 - Limits: 60 of 500 questions; one embedding model and one reranker; retrieval metrics only, no answer generation.

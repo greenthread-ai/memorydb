@@ -277,8 +277,8 @@ class MemoryClient:
                rerank_candidates: int = 0) -> RecallResult:
         """Exact top-k search within ``namespace``.
 
-        ``mode``: ``"hybrid"`` (default for text: meaning + exact words, fused by rank),
-        ``"dense"`` (meaning; default for vector queries) or ``"lexical"`` (BM25 over the
+        ``mode``: ``"dense"`` (default: meaning), ``"hybrid"`` (meaning + exact words, fused
+        by rank) or ``"lexical"`` (BM25 over the
         exact text; needs no embedding provider). With ``vector=``, pass ``query_text=``
         to use lexical or hybrid ranking alongside the precomputed vector.
 
