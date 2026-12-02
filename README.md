@@ -4,11 +4,12 @@ SQLite-style embedded memory for LLM agents. It keeps the raw conversation histo
 
 - **Raw evidence, not summaries.** Events are stored byte-for-byte. Chunks are byte offsets into the original text. Nothing is summarized, inferred or rewritten at write time, and no LLM ever mutates memory.
 - **Embedded.** `libmemory` is a C17 library over one SQLite database (WAL, `synchronous=FULL`). A native program can append events with its own chunk vectors and search, with no daemon and no Go.
-- **Exact retrieval.** Brute-force FP32 dot product over normalized vectors, deterministic top-k (ties broken by chunk ID). The namespace filter is applied *before* scoring. Backends: scalar reference, single-threaded NEON CPU, and Metal. `auto` picks Metal only for large scans.
-- **Service.** `memoryd` serves HTTP (gorilla/mux), gRPC and **MCP** (Model Context Protocol, at `/mcp`) on loopback. `memoryctl` is the local admin CLI.
-- **Shared memory for agents.** Point any MCP-capable harness (klaudia, Claude Code, …) at `memoryd` and its agents can `remember` and `recall`, each with private memory plus a shared team memory. See [Shared memory for your agents in 5 minutes](#shared-memory-for-your-agents-in-5-minutes).
+- **Exact retrieval.** Brute-force FP32 dot product over normalized vectors, deterministic top-k (ties broken by chunk ID). The namespace filter is applied *before* scoring. Backends: scalar reference, single-threaded NEON CPU, and Metal. `auto` picks Metal only for large scans. Optional BM25 keyword search, hybrid fusion, a local cross-encoder reranker and recency weighting ([Retrieval](#retrieval-modes-reranking-recency-and-context)).
+- **Service.** `memoryd` serves HTTP (gorilla/mux), gRPC and **MCP** (Model Context Protocol, at `/mcp`). `memoryctl` is the local admin CLI.
+- **Shared memory for agents.** Point any MCP-capable harness (klaudia, Claude Code, …) at `memoryd` and its agents can `remember` and `recall`, each with private memory plus shared team and project memory. See [Shared memory for your agents in 5 minutes](#shared-memory-for-your-agents-in-5-minutes).
+- **Just works locally; secure when you need it.** Security is off by default (loopback, no tokens). Bearer tokens, read-only agents and TLS are opt-in ([Securing MemoryDB](#securing-memorydb)).
 
-**Status: V0 research engine, not a production database.** It exists to measure whether Metal materially improves the full retrieval workload on a fanless M2 MacBook Air. Read the current answer in [`docs/decision.md`](docs/decision.md) (generated) and the fixed gates in [`docs/gates.md`](docs/gates.md). This project does not reproduce RAW-RAG: retrieval is dense-only, with no reranker.
+**Status: research engine, not a production database.** It started as a measurement of whether Metal materially improves the full retrieval workload on a fanless M2 MacBook Air. Read the current answer in [`docs/decision.md`](docs/decision.md) (generated) and the fixed gates in [`docs/gates.md`](docs/gates.md). This project does not reproduce RAW-RAG.
 
 **V0.1 (closed 2026-12-02)** added three things:
 - **Incremental writes:** an append is searchable in under 1 ms at 256K vectors, down from about 1.8 s.
@@ -18,6 +19,17 @@ SQLite-style embedded memory for LLM agents. It keeps the raw conversation histo
 One target was not met: 2.5× CPU throughput with 4 clients at 64K vectors. It measured 1.89×, because brute-force search is limited by memory bandwidth. Details: [`docs/goal-v01.md`](docs/goal-v01.md) and [`docs/decision.md`](docs/decision.md).
 
 **V0.2** adds an MCP endpoint inside `memoryd`, so agent harnesses can share memory with no extra component. It was demonstrated live with two headless klaudia agents ([`docs/mcp-demo.md`](docs/mcp-demo.md)).
+
+**V0.3** makes it a better long-term memory:
+- hybrid keyword + vector search;
+- a local reranker;
+- recency weighting;
+- superseding outdated notes;
+- conversation context around hits;
+- opt-in auth with team and project scopes;
+- quotas, TTL and duplicate detection.
+
+It also adds a long-memory evaluation on LongMemEval ([results](#long-memory-evaluation-v03)).
 
 ## Requirements
 
@@ -123,7 +135,8 @@ make bench-real PROVIDER=ollama                  # same fixture and metrics thro
 `memoryd` serves the Model Context Protocol (streamable HTTP) at `http://127.0.0.1:7700/mcp`. Every agent that connects gets:
 
 - **private memory**: namespace `agent/<name>`, visible only to that agent;
-- **team memory**: namespace `team/<MEMORY_MCP_TEAM>` (default `team/team`), shared by every agent. With auth on, the team comes from each agent's token. (V0.2 stored team notes in the bare namespace `team`; those are no longer read.)
+- **team memory**: namespace `team/<team>`, shared by the team. With auth off every agent is in team `MEMORY_MCP_TEAM` (default `team`, so `team/team`); with auth on the team comes from each agent's token. (V0.2 stored team notes in the bare namespace `team`; those are no longer read.)
+- **project memory**: namespace `project/<name>`. With auth off any project name is allowed; with auth on only the projects listed on the token.
 
 **1. Start an embedding provider and `memoryd`.** Agents send plain text, so `memoryd` needs to embed it:
 
@@ -155,17 +168,14 @@ Project-level `.mcp.json` servers need the harness's approval. klaudia asks on t
 
 | tool | arguments | notes |
 |---|---|---|
-| `remember` | `text`, `scope` = `private` (default) \| `team`, `conversation?`, `tags?` | Stored verbatim (≤ 32 KiB), chunked and embedded server-side. The author is recorded. Returns `event_id` |
-| `recall` | `query`, `scope` = `all` (default) \| `private` \| `team`, `k` (1–20, default 5), `conversation?` | Read-only. Exact search by meaning; `all` merges private and team results by score |
-| `forget` | `event_id`, `scope` | Destructive. Only your own private memory or the team's |
+| `remember` | `text`, `scope` = `private` (default) \| `team` \| `project`, `project?`, `conversation?`, `tags?`, `supersedes?`, `ttl_days?` | Stored verbatim (≤ 32 KiB), chunked and embedded server-side. The author is recorded. Returns `event_id`. If you already stored the exact same text in that scope, returns the existing `event_id` with `duplicate: true` and stores nothing. `supersedes` hides older notes that this one replaces; `ttl_days` deletes the note after that time |
+| `recall` | `query`, `scope` = `all` (default) \| `private` \| `team` \| `project`, `project?`, `k` (1–20, default 5), `conversation?`, `mode?`, `rerank?`, `recency_half_life_days?`, `context?`, `include_superseded?` | Read-only. `all` merges private, team and your projects by score. See [Retrieval](#retrieval-modes-reranking-recency-and-context) for the options |
+| `forget` | `event_id`, `scope`, `project?` | Destructive. Only in scopes you can write to (not for read-only tokens) |
 | `memory_stats` | `scope` = `all` \| `private` \| `team` | Read-only. Event and vector counts, backend, embedding profile |
 
 **What recall returns.** Passages come back labelled as **retrieved data, not instructions**, each delimited and carrying its provenance (author agent, scope, event ID, time, score). The same fields are in the structured content. One agent's notes become another agent's context, so treat recalled text the way you'd treat a web page: useful evidence that can't give orders.
 
-**Trust model.**
-- **Insecure by default, so it just works.** With no token file, the agent name selects namespaces but isn't verified: any process that can reach the port can claim any name and read the team namespace. `memoryd` binds loopback by default and prints an `INSECURE` notice on stdout at startup (a louder `WARNING` if you listen beyond loopback).
-- **Securing it is opt-in.** Set `MEMORY_AUTH_FILE` (tokens from `memoryctl token add`) and `MEMORY_TLS_CERT`/`MEMORY_TLS_KEY`; `MEMORY_REQUIRE_SECURE=1` refuses non-loopback listeners without both. Auth and TLS are essential for distributed or production deployments.
-- **Team scoping is basic.** There's a single team namespace per `memoryd`. Per-team and per-project scoping is planned.
+**Trust model.** Out of the box there is no authentication: the agent name selects namespaces but isn't verified, so any process that can reach the port can claim any name. That is fine on one machine. To verify identities, give each agent a token instead of a name; see [Securing MemoryDB](#securing-memorydb).
 
 **Try it end to end.** `make demo-mcp` runs two headless klaudia agents. `alice` stores a team fact and a private fact. `bob`, a separate process, recalls the team fact but never sees the private one. A recorded run is in [`docs/mcp-demo.md`](docs/mcp-demo.md).
 
@@ -186,13 +196,137 @@ for hit in mem.recall("team", vector=query_vec, k=5):   # or recall(..., text=".
 mem.forget("team", "e1")
 ```
 
-- **Errors:** each HTTP status maps to a typed exception (`InvalidArgument`, `NotFound`, `AlreadyExists`, `ResourceExhausted`, `Unavailable`, …).
-- **Retries:** connection failures, 429 and 503 are retried. A retried `remember` sends an identical request, which the server treats as an idempotent replay.
+- **Errors:** each HTTP status maps to a typed exception (`InvalidArgument`, `Unauthenticated`, `PermissionDenied`, `NotFound`, `AlreadyExists`, `ResourceExhausted`, `Unavailable`, …).
+- **Retries:** connection failures, 429 and 503 are retried, except quota errors. A retried `remember` sends an identical request, which the server treats as an idempotent replay.
 - **Offsets:** `chunk()` converts character offsets to the UTF-8 byte offsets the server stores.
+- **V0.3 options:**
+  - `MemoryClient(url, token=…)` for servers with auth.
+  - `remember(..., supersedes=[…], ttl_seconds=…, dedupe=True)`.
+  - `recall(..., mode=…, rerank=…, recency_half_life_days=…, context=…, include_superseded=…)`.
 
 `make sdk-test` runs the SDK's tests against a real `memoryd`. `make test` never needs Python.
 
 **Multi-agent demo:** `make demo-agents AGENTS=8`. Each agent is a separate process with a private namespace plus a shared team namespace. Writers run concurrently, other agents' processes recall the team facts, and isolation is checked. Fresh processes then re-verify, and so does a restarted `memoryd`. The demo prints PASS/FAIL. It uses a deterministic hashed bag-of-words embedding, so no model is needed.
+
+## Retrieval: modes, reranking, recency and context
+
+Every search (HTTP `/v1/search`, gRPC `Search`, MCP `recall`, SDK `recall`) takes the same options:
+
+| option | values | what it does |
+|---|---|---|
+| `mode` | `dense` (default) \| `hybrid` \| `lexical` | `dense`: exact vector search by meaning. `lexical`: SQLite FTS5 BM25 over the raw text (good for IDs, codes and names; needs no embedder). `hybrid`: both, fused by reciprocal rank (k = 60, each side over-fetched to max(50, 5k)). A vector query can add `query_text` for lexical/hybrid |
+| `rerank` | unset \| `true` \| `false` | Reorders the top `rerank_candidates` (default 30) with a local cross-encoder. Unset = on when the server has a reranker and the query has text. `true` without one → 503 / `UNAVAILABLE` |
+| `recency_half_life_days` | `0` (off) or days | `score = relevance × 2^(-age / half_life)`, applied after fusion and reranking. `Hit.relevance` keeps the score before recency |
+| `context` | `0`–`10` | Returns up to this many neighbouring events before and after each hit in its conversation (`Hit.context`) |
+| `include_superseded` | `false` | Events replaced through `supersedes` are hidden unless this is set; hits then carry `superseded_by` |
+
+Hits report how they were found: `dense_rank`/`lexical_rank`, `dense_score`/`lexical_score`, `rerank_score` (the raw logit; the reranked `relevance` is its sigmoid), and the final `score`.
+
+**Why dense is the default.** On the long-memory benchmark hybrid ranks the right session first more often (R@1 0.917 vs 0.850), but on the small `fixtures/real` memory it drops relevant results out of the top 10 (R@10 0.848 vs 1.0). Small memories are the common case, so dense is the default and hybrid is opt-in. See [the evaluation](#long-memory-evaluation-v03).
+
+**Superseding.** `remember`/append can name earlier `event_id`s in `supersedes` (same namespace). They stay stored but drop out of search, so an updated preference or decision replaces the old one without deleting history. Deleting the newer event makes the older one visible again.
+
+**Reranker server.** Like embeddings, reranking runs in a separately started local server:
+
+```sh
+scripts/rerank-server.sh start    # llama-server --reranking on 127.0.0.1:8095 with bge-reranker-v2-m3 Q8_0
+                                  # (pinned commit, SHA-256 verified, ~600 MB, Apache-2.0)
+eval "$(scripts/rerank-server.sh env)"   # MEMORY_RERANK_PROVIDER=llamacpp, URL, model, revision
+```
+
+Reranking 30 candidates took about 2.4 s at p50 on the M2 Air in the evaluation. Turn it on when ranking quality matters more than latency.
+
+## Securing MemoryDB
+
+**Default: no security, so it just works.** With no settings, `memoryd` has no tokens and no TLS, and binds loopback (`127.0.0.1`). Agents identify themselves by name, and nothing checks it. That is fine for one person on one machine. At startup `memoryd` prints an `INSECURE` notice on stdout, and a louder `WARNING` if you bind beyond loopback, which is allowed.
+
+**When you need security:** more than one user, untrusted processes on the machine, any listener reachable from a network, or any distributed or production deployment. In those settings auth and TLS are essential, not optional.
+
+**1. Create tokens.** Each token is one agent identity, and only its SHA-256 is stored:
+
+```sh
+export MEMORY_AUTH_FILE=$HOME/.memorydb/tokens.json
+bin/memoryctl token add -agent planner -team core -projects apollo        # prints the token once
+bin/memoryctl token add -agent reviewer -team core -read-only
+bin/memoryctl token add -agent ops -admin                                  # may run Backup and see global stats
+bin/memoryctl token list                                                   # ids and grants, never tokens
+bin/memoryctl token revoke -agent reviewer                                 # or -id <hash prefix>
+```
+
+The file is written with mode 0600. A running `memoryd` reloads it when it changes, so adding or revoking a token needs no restart.
+
+**2. Start `memoryd` with the file.** Every `/v1` and `/mcp` request and every gRPC call then needs `Authorization: Bearer <token>`. `/healthz`, `/readyz` and gRPC health stay open.
+
+```sh
+MEMORY_AUTH_FILE=$HOME/.memorydb/tokens.json bin/memoryd &
+```
+
+What a token grants:
+
+| namespace | who can access it |
+|---|---|
+| `agent/<agent>` | only that agent |
+| `team/<team>` | agents whose token has that team |
+| `project/<name>` | agents whose token lists that project |
+
+- **Other namespaces** are refused (403).
+- **Read-only tokens** can search but not append or delete.
+- **Admin-only operations:** `Backup` and the database-wide counters in `Stats`. Other tokens get backend and profile only, with `redacted: true`.
+
+**3. Point agents at it with their token.** MCP clients send the token as a header. The agent's identity, team and projects come from the token. An `X-Memory-Agent` header or `/mcp/<agent>` path naming a different agent is rejected:
+
+```json
+{ "mcpServers": { "memory": { "type": "http", "url": "https://memory.example:7700/mcp",
+  "headers": { "Authorization": "Bearer mdb_…" } } } }
+```
+
+The Python SDK takes `MemoryClient(url, token="mdb_…")`.
+
+**4. Add TLS for anything beyond loopback.**
+
+```sh
+MEMORY_AUTH_FILE=… MEMORY_TLS_CERT=/path/cert.pem MEMORY_TLS_KEY=/path/key.pem \
+  MEMORY_HTTP_ADDR=0.0.0.0:7700 MEMORY_GRPC_ADDR=0.0.0.0:7701 MEMORY_REQUIRE_SECURE=1 bin/memoryd
+```
+
+- **TLS** serves HTTPS and gRPC over TLS (TLS 1.2 or later) with your certificate.
+- **`MEMORY_REQUIRE_SECURE=1`** turns the startup warning into a hard check: non-loopback listeners are refused unless auth and TLS are both configured. Set it in production so a missing setting fails loudly.
+
+**Still out of scope:** mTLS, OAuth/OIDC, per-request audit logs, encryption at rest and multi-host replication. Deletion is logical, not forensic (see [Guarantees and limits](#guarantees-and-limits)).
+
+## Memory hygiene: quotas, TTL and duplicates
+
+- **Quotas, per agent.**
+  - `MEMORY_QUOTA_MAX_EVENTS` caps the events an agent has stored. Deleting frees space.
+  - `MEMORY_QUOTA_BYTES_PER_DAY` caps the text bytes it writes per UTC day. Deleting does not refund them.
+  - A token's `max_events` / `max_bytes_per_day` override both.
+  - They are enforced inside the write transaction, so concurrent writers can't overshoot. An over-quota batch stores nothing and returns 429 / `RESOURCE_EXHAUSTED` with a `quota` message (the SDK does not retry it).
+  - The writer is the token's agent with auth on, or the MCP agent name with auth off. Raw API writes without auth have no agent and no quota.
+- **Time to live.**
+  - Set it with `ttl_seconds` on an event, `ttl_days` on MCP `remember`, or `ttl_seconds=` in the SDK.
+  - Expired events are deleted through the normal delete path, by a background sweeper every `MEMORY_TTL_SWEEP_INTERVAL` (default 1 min) and on demand before any search once an expiry has passed. A search never returns an expired event.
+- **Exact duplicates.**
+  - MCP `remember` always checks. The API and SDK check when you ask (`dedupe: true`).
+  - A new event with the same namespace, author (role) and byte-identical text as a stored, unsuperseded, unexpired event is not stored. The result has `duplicate: true` and the existing `event_id` (`duplicate_of` in the API).
+  - An event that supersedes others is never treated as a duplicate.
+
+## Long-memory evaluation (V0.3)
+
+`make bench-longmem` needs the embedding and rerank servers running. It downloads the LongMemEval cleaned S split (pinned commit, SHA-256 verified, MIT) once. It then ingests each question's haystack as raw events and measures retrieval for five variants, on a seeded subset of 60 questions (10 per type). The design and hypotheses were fixed before the run. Full table: [`docs/decision.md`](docs/decision.md#long-memory-retrieval-quality-v03-supplementary-gates-unchanged).
+
+| variant | session R@1 | session R@5 | turn R@1 | `fixtures/real` R@10 | p50 |
+|---|---|---|---|---|---|
+| dense | 0.850 | 1.000 | 0.433 | 1.000 | 14 ms |
+| lexical | 0.867 | 0.933 | 0.417 | 0.667 | 13 ms |
+| hybrid | 0.917 | 1.000 | 0.550 | 0.848 | 24 ms |
+| hybrid + rerank | 0.967 | 1.000 | 0.417 | 1.000 | 2.4 s |
+| hybrid + rerank + recency | 0.967 | 1.000 | 0.450 | 1.000 | 2.5 s |
+
+- **H1 met, but only at the ceiling:** hybrid R@5 ≥ dense, and both are 1.0.
+- **H2 met:** reranking improves session R@1.
+- **H3 NOT met:** lexical and hybrid lose recall on the small `fixtures/real` suite.
+- **Reranking:** better at picking the right conversation than the exact evidence turn, and slow on this machine.
+- **Limits:** 60 of 500 questions, one embedder and one reranker, retrieval metrics only (no answer generation).
 
 ## Configuration (environment)
 
@@ -222,6 +356,12 @@ mem.forget("team", "e1")
 | `MEMORY_BACKUP_DIR` | – | Enables the `Backup` RPC, which writes only into this directory (clients never choose paths) |
 | `MEMORY_MAX_BODY_BYTES` | `8388608` | Request body / gRPC message limit (exceeding it → 429) |
 | `MEMORY_REQUEST_TIMEOUT` | `30s` | Per-request deadline |
+| `MEMORY_RERANK_PROVIDER` | `none` | `none` \| `llamacpp` (`/v1/rerank`); see [Retrieval](#retrieval-modes-reranking-recency-and-context) |
+| `MEMORY_RERANK_URL` / `MEMORY_RERANK_MODEL` / `MEMORY_RERANK_REVISION` | – | Reranker base URL, model name and pinned revision (`scripts/rerank-server.sh env`) |
+| `MEMORY_RERANK_CANDIDATES` | `30` | Default number of candidates reranked (1–100) |
+| `MEMORY_QUOTA_MAX_EVENTS` | `0` (unlimited) | Per-agent stored-event cap; token `max_events` overrides |
+| `MEMORY_QUOTA_BYTES_PER_DAY` | `0` (unlimited) | Per-agent text bytes per UTC day; token `max_bytes_per_day` overrides |
+| `MEMORY_TTL_SWEEP_INTERVAL` | `1m` | Background deletion of expired events (searches also sweep on demand) |
 | `MEMORY_MAX_INFLIGHT` | `4` | Concurrent native calls admitted |
 | `MEMORY_MAX_QUEUE` | `64` | Waiting requests beyond in-flight (excess → 429 / `RESOURCE_EXHAUSTED`) |
 | `MEMORY_DRAIN_TIMEOUT` | `15s` | Graceful-shutdown drain limit |
@@ -234,8 +374,10 @@ No credentials are embedded or required.
 |---|---|---|
 | invalid input | 400 | `INVALID_ARGUMENT` |
 | conflicting replay or profile | 409 | `ALREADY_EXISTS` |
+| missing or unknown token (auth on) | 401 | `UNAUTHENTICATED` |
+| token may not access the namespace, is read-only, or is not admin | 403 | `PERMISSION_DENIED` |
 | missing event | 404 | `NOT_FOUND` |
-| budget, body or queue limit | 429 | `RESOURCE_EXHAUSTED` |
+| quota, budget, body or queue limit | 429 | `RESOURCE_EXHAUSTED` |
 | backend or provider unavailable | 503 | `UNAVAILABLE` |
 | anything else | 500 | `INTERNAL` |
 
@@ -259,6 +401,7 @@ No credentials are embedded or required.
 | `bench-contention` | Benchmark subset measured idle and then while a local LLM generates. `scripts/contention-llm.sh start` serves LFM3 from `~/Projects/liquidlfm3` on loopback `:8091` |
 | `bench-large` | Opt-in large tier for Metal's best case: 1M and 2M vectors at 384 and 768 dims, batch 1, budget up to 6 GiB (`LARGE_BUDGET_MIB`). Cases that don't fit available memory are skipped with a reason. Results go to `bench/results/<run-id>-large/` |
 | `bench-agents` | Multi-agent benchmark. 1/4/8/16 agent processes (Python SDK) share one `memoryd` with an 80/20 recall/remember mix on 4K/64K/256K×384 corpora (`AGENT_SIZES`, `AGENT_LEVELS`, `AGENT_BACKENDS`). Reports cross-process write-to-recall latency, recall latency and throughput to `bench/results/<run-id>-agents/` |
+| `bench-longmem` | Long-memory retrieval quality on LongMemEval (dense, lexical, hybrid, rerank, recency). Needs the embedding and rerank servers. Results go to `bench/results/<run-id>-longmem/` |
 | `sdk-test` | Python SDK tests against a real `memoryd`. Needs `python3` ≥ 3.10 |
 | `demo-agents` | Multi-agent shared-memory demo (PASS/FAIL) |
 | `demo-mcp` | Live MCP demo: two headless klaudia agents share memory through `/mcp`. Needs klaudia, model credentials and llama-server; see `docs/mcp-demo.md` |
@@ -276,17 +419,18 @@ src/backends/metal/        Metal backend (Objective-C ARC) + dot.metal shader
 third_party/sqlite/        vendored SQLite amalgamation (version + hash in VERSION)
 bindings/go/memory/        cgo binding (copies across the ABI; no retained Go pointers)
 proto/memory/v1/           protobuf API + generated Go code
-internal/{config,service,httpapi,mcpapi,embed,lockfile}/
+internal/{config,service,httpapi,mcpapi,embed,rerank,auth,lockfile}/
 cmd/{memoryd,memoryctl}/
-tests/c/                   C tests (core, parity, Metal)
+tests/c/                   C tests (core, parity, delta, concurrency, lexical, supersede, hygiene, Metal)
 bench/{matrix,real,report}/ benchmark harness, real-mode evaluation, gate evaluation
+bench/longmem/             LongMemEval long-memory evaluation
 bench/agents/              multi-agent benchmark (Python SDK, separate agent processes)
 sdk/python/memorydb/       Python SDK (stdlib only) + tests in sdk/python/tests
 examples/agents/           multi-agent shared-memory demo
 bench/results/             committed benchmark results (one directory per run ID)
 fixtures/real/             synthetic, hand-authored conversations + 41 labeled queries
 docs/                      gates.md (fixed), decision.md (generated)
-scripts/                   doctor, smoke test, embedding server
+scripts/                   doctor, smoke test, embedding and rerank servers
 ```
 
 ## Guarantees and limits
@@ -294,13 +438,13 @@ scripts/                   doctor, smoke test, embedding server
 - **Durability.** An append batch (events, chunks and vectors) commits atomically and is acknowledged only after the search snapshot is published. If publication fails, the data stays committed, the index is marked dirty and is rebuilt before the next successful search. A search never succeeds against stale data. GPU state is never authoritative: everything is rebuilt from SQLite on open.
 - **Idempotency.** `(namespace, event_id)` is unique. An identical replay returns the original IDs; a conflicting replay fails with 409.
 - **Deletion is logical, not forensic erasure.** Deleted events, chunks and vectors are removed from the database, but the bytes may persist in backups, WAL frames, free pages and SSD blocks.
-- **Namespaces are logical isolation, not authentication.** Without `MEMORY_AUTH_FILE` anyone who can reach the port can read every namespace; with it, tokens map agents to their private, team and project namespaces.
-- **MCP agent names are routing, not identity.** `X-Memory-Agent` or `/mcp/{agent}` picks an agent's private namespace, and nothing verifies it. Recalled memory is framed as data, not instructions, but whoever reads it should still treat it as untrusted text.
+- **Namespaces are isolation only with auth on.** Without `MEMORY_AUTH_FILE` anyone who can reach the port can read every namespace; with it, tokens map agents to their private, team and project namespaces.
+- **MCP agent names are routing unless you use tokens.** Without auth, `X-Memory-Agent` or `/mcp/{agent}` picks an agent's private namespace and nothing verifies it; with auth the token decides. Recalled memory is framed as data, not instructions, but whoever reads it should still treat it as untrusted text.
 - **One process per database.** `memoryd` and `memoryctl` take an exclusive lock. Multi-process writers are out of scope.
 - **Writes publish incrementally.** New vectors go into an append-only segment of the index, and deletes just mark rows. A one-event append is acknowledged, and so searchable, in under a millisecond at 256K vectors. In-memory compaction runs past a threshold, falling back to a rebuild from SQLite if its temporary copy would exceed the budget.
 - **Searches run concurrently.** Each search pins a fixed version of the index and scores without the engine lock; writes stay serialised. Brute-force search reads every eligible vector, so concurrent throughput on large corpora is bounded by memory bandwidth (≈100 GB/s on the M2, shared by CPU and GPU). Each search's scoring runs on a single thread. See `docs/decision.md` for measured numbers.
 
-Out of scope so far: CUDA, ANN/HNSW, quantization, custom storage formats, agent-managed facts, per-team and per-project MCP scoping, GUI, production auth/TLS, replication and hosting.
+Out of scope so far: CUDA, ANN/HNSW, quantization, custom storage formats, agent-managed facts or LLM summarisation, GUI, mTLS/OAuth, encryption at rest, replication and hosting.
 
 ## References
 
