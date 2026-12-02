@@ -357,15 +357,18 @@ func run(dataDir, outDir, fixturesDir string, perType int) error {
 		ns := "q/" + q.QuestionID
 		t0 := time.Now()
 		evidenceTurns := map[string]bool{}
+		occurrence := map[string]int{} // 13 of 500 haystacks repeat a session (same content, another date)
 		for si, sess := range q.HaystackSessions {
 			sid := q.HaystackSessionIDs[si]
+			occ := occurrence[sid]
+			occurrence[sid]++
 			base, err := parseLMEDate(q.HaystackDates[si])
 			if err != nil {
 				return fmt.Errorf("%s: %w", q.QuestionID, err)
 			}
 			var evs []*pb.Event
 			for ti, t := range sess {
-				id := fmt.Sprintf("%s#%d", sid, ti)
+				id := fmt.Sprintf("%s@%d#%d", sid, occ, ti) // conversation stays sid: session metrics unchanged
 				if t.HasAnswer {
 					evidenceTurns[id] = true
 				}
