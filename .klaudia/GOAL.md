@@ -55,12 +55,12 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - Superseded events stay stored, exact bytes intact, but are excluded from recall by default (`include_superseded` to opt in).
   - The chain is visible in results (`superseded_by`).
   - Engine column plus migration.
-- [ ] Optional **recency** ranking.
+- [x] Optional **recency** ranking.
   - `recency_half_life` (duration; off by default).
   - Final score = relevance × 2^(−age/half-life), applied after fusion and reranking.
   - Recall always returns `created_at`.
-- [ ] Optional **context window**: `context = n` returns up to n preceding and n following events of each hit's conversation (by ordinal, same namespace), marked as context, not hits.
-- [ ] Exposed in HTTP, gRPC, SDK and MCP (`remember.supersedes`, `recall.recency_half_life`, `recall.context`). Tests for each, including supersede across a restart and namespace isolation of the context window.
+- [x] Optional **context window**: `context = n` returns up to n preceding and n following events of each hit's conversation (by ordinal, same namespace), marked as context, not hits.
+- [x] Exposed in HTTP, gRPC, SDK and MCP (`remember.supersedes`, `recall.recency_half_life`, `recall.context`). Tests for each, including supersede across a restart and namespace isolation of the context window.
 
 ### Phase 3 — Optional reranker
 - [ ] `scripts/rerank-server.sh` runs llama-server in reranking mode on loopback, with a pinned rerank GGUF (revision plus SHA-256), mirroring `embed-server.sh`.
@@ -129,7 +129,7 @@ make demo-mcp
 ## Progress
 
 - [x] Phase 1 — Hybrid lexical (FTS5/BM25) + dense search with RRF; modes; migration; tests
-- [ ] Phase 2 — Supersede, recency ranking, conversation context window
+- [x] Phase 2 — Supersede, recency ranking, conversation context window
 - [ ] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
 - [ ] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
 - [ ] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
@@ -169,8 +169,16 @@ make demo-mcp
   - Search hides superseded events in every mode; `include_superseded` opts in (per batch member); hits carry `superseded_by`.
   - ABI v6. `tests/c/test_supersede.c` (265 checks on cpu-ref/cpu/metal, plus a mixed-filter concurrency test) is in test, sanitize and tsan.
   - `test_lexical`'s migration test now builds a genuine schema-1 database (frozen v1 DDL plus data copy).
-- **Next step: Phase 2 recency and context in the engine, then expose all of Phase 2.**
-  1. **Recency:** add `mem_search_request.recency_half_life_ms` (0 = off) and `now_ms` (0 = wall clock, for tests). Final score = relevance × 2^(−age/half-life), applied after fusion and re-sorted. Hits carry `created_at_ms` already.
-     - Over-fetch candidates (N) so recency can reorder beyond the top-k.
-  2. **Context:** add `mem_conversation_window(db, ns, conv, ordinal, n, …)` or a `context` field in the search request that returns ±n events per hit by ordinal (same namespace and conversation), marked as context.
-  3. **Exposure:** proto (`Event.supersedes`, `SearchRequest.include_superseded`/`recency_half_life`/`context`, `Hit.superseded_by` plus context), Go binding, service, SDK, MCP (`remember.supersedes`, `recall.recency_half_life`/`context`), with tests.
+- **Phase 2 done (see the git log for "V0.3 Phase 2"):**
+  - `mem_conversation_window` (ABI v7).
+  - Recency is applied in the service after fusion (so it can follow Phase 3 reranking), over-fetching max(50,5k) candidates; `Hit.relevance` keeps the pre-recency score.
+  - Context per hit; `supersedes` / `include_superseded` everywhere.
+  - Tests at C, binding, service (injectable clock), gRPC, MCP and SDK level; the full suite passes.
+  - Caveat: recency multiplies the relevance, so a negative relevance (possible for dense cosine) moves toward 0 with age. Documented in the proto comment; only matters for anti-correlated hits.
+- **Next step: Phase 3 (optional reranker).**
+  1. Check llama-server rerank support on this build (`--rerank` / `--pooling rank`, the `/v1/rerank` or `/rerank` endpoint and its request/response shape).
+  2. Pick and pin a small rerank GGUF (e.g. bge-reranker-v2-m3 Q8, ~600 MB, or a smaller jina/bge base): HF revision plus SHA-256.
+  3. `scripts/rerank-server.sh` (port 8093 is taken by lfm's upstream when it runs, so use 8095), mirroring `embed-server.sh`.
+  4. `internal/rerank` provider with revision verification.
+  5. Service: rerank the top `rerank_candidates` (default 30) of text queries, before recency; `Hit.rerank_score`; timings.
+  6. Expose it in proto/SDK/MCP; tests with a fake reranker plus a live test.
