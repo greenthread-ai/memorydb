@@ -51,7 +51,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - `make test`, `sanitize`, `tsan` and `test-metal` all pass.
 
 ### Phase 2 — Recency, supersede and conversation context
-- [ ] `remember` / append can **supersede** earlier events (`supersedes: [event_id…]`, same namespace).
+- [x] `remember` / append can **supersede** earlier events (`supersedes: [event_id…]`, same namespace).
   - Superseded events stay stored, exact bytes intact, but are excluded from recall by default (`include_superseded` to opt in).
   - The chain is visible in results (`superseded_by`).
   - Engine column plus migration.
@@ -162,10 +162,15 @@ make demo-mcp
   - MCP `recall.mode` defaults to hybrid; SDK `recall(mode=, query_text=)`.
   - Tests at every layer; the full suite passes.
 - **Phase 1 complete.**
-- **Next step: Phase 2 (supersede, recency, context).**
-  1. Migration v3: an `events.superseded_by` column (or a `supersedes` table) plus an index.
-  2. Append accepts `supersedes[]` (same namespace; the IDs must exist) and marks them in the same transaction.
-  3. The snapshot or search excludes superseded events by default. Options: a tombstone-like bitmap in the snapshot, or a hydrate-time filter with an over-fetch. A snapshot flag is the exact, cheap choice: treat superseded rows like tombstones unless `include_superseded`.
-  4. Recency: `recency_half_life` applied to final scores in the engine (or the service), plus `created_at`.
-  5. Context window: a native call returning ±n events by ordinal in the same namespace and conversation.
-  6. Plumb through proto, service, SDK and MCP, with tests.
+- **Phase 2 supersede (engine) done (8d0262d):**
+  - Migration v3 `events.superseded_by` (ON DELETE SET NULL, so deleting the newer event un-supersedes).
+  - `mem_event_input.supersedes[]` is set in the append transaction; replays verify; an unknown target returns NOT_FOUND and rolls back the batch.
+  - A snapshot `sup` bitmap mirrors tombstones: set after commit, rebuilt from SQLite, kept through compaction, cleared on delete of the newer event.
+  - Search hides superseded events in every mode; `include_superseded` opts in (per batch member); hits carry `superseded_by`.
+  - ABI v6. `tests/c/test_supersede.c` (265 checks on cpu-ref/cpu/metal, plus a mixed-filter concurrency test) is in test, sanitize and tsan.
+  - `test_lexical`'s migration test now builds a genuine schema-1 database (frozen v1 DDL plus data copy).
+- **Next step: Phase 2 recency and context in the engine, then expose all of Phase 2.**
+  1. **Recency:** add `mem_search_request.recency_half_life_ms` (0 = off) and `now_ms` (0 = wall clock, for tests). Final score = relevance × 2^(−age/half-life), applied after fusion and re-sorted. Hits carry `created_at_ms` already.
+     - Over-fetch candidates (N) so recency can reorder beyond the top-k.
+  2. **Context:** add `mem_conversation_window(db, ns, conv, ordinal, n, …)` or a `context` field in the search request that returns ±n events per hit by ordinal (same namespace and conversation), marked as context.
+  3. **Exposure:** proto (`Event.supersedes`, `SearchRequest.include_superseded`/`recency_half_life`/`context`, `Hit.superseded_by` plus context), Go binding, service, SDK, MCP (`remember.supersedes`, `recall.recency_half_life`/`context`), with tests.
