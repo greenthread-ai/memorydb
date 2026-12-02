@@ -156,6 +156,7 @@ type RecallIn struct {
 	RecencyHalfLifeDays float64 `json:"recency_half_life_days,omitempty" jsonschema:"prefer recent notes: score halves every this many days (0 = off)"`
 	Context             int     `json:"context,omitempty" jsonschema:"also return up to this many neighbouring notes before and after each hit in its conversation (0-10)"`
 	IncludeSuperseded   bool    `json:"include_superseded,omitempty" jsonschema:"also return notes that newer notes replaced"`
+	Rerank              *bool   `json:"rerank,omitempty" jsonschema:"reorder the top candidates with the cross-encoder reranker (default: on when the server has one)"`
 }
 
 type ContextNote struct {
@@ -179,11 +180,13 @@ type Passage struct {
 	LexicalRank  uint32        `json:"lexical_rank,omitempty"`
 	SupersededBy string        `json:"superseded_by,omitempty"`
 	Context      []ContextNote `json:"context,omitempty"`
+	RerankScore  float32       `json:"rerank_score,omitempty"`
 }
 
 type RecallOut struct {
 	Note     string    `json:"note"`
 	Mode     string    `json:"mode"`
+	Reranked bool      `json:"reranked"`
 	Passages []Passage `json:"passages"`
 }
 
@@ -326,10 +329,11 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 			chunkID int64
 		}
 		var all []scored
+		reranked, anyHits := true, false // reranked = every search that returned hits was reranked
 		for _, ns := range namespaces {
 			req := &pb.SearchRequest{Namespace: ns, TopK: uint32(k), Mode: mode,
 				RecencyHalfLifeDays: in.RecencyHalfLifeDays, Context: uint32(in.Context),
-				IncludeSuperseded: in.IncludeSuperseded}
+				IncludeSuperseded: in.IncludeSuperseded, Rerank: in.Rerank}
 			if vec != nil {
 				req.Query = &pb.SearchRequest_Vector{Vector: &pb.Vector{Values: vec}}
 				req.QueryText = in.Query
@@ -344,6 +348,10 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 			if err != nil {
 				return nil, RecallOut{}, toolErr(err)
 			}
+			if len(res.GetHits()) > 0 {
+				anyHits = true
+				reranked = reranked && res.GetReranked()
+			}
 			for _, h := range res.GetHits() {
 				all = append(all, scored{ns: ns, chunkID: h.GetChunkId(), p: Passage{
 					EventID: h.GetEventId(), Scope: sc.scopeOf(ns), Author: h.GetRole(),
@@ -351,7 +359,7 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 					CreatedAt:    time.UnixMilli(h.GetCreatedAtMs()).UTC().Format(time.RFC3339),
 					Score:        h.GetScore(), Text: h.GetText(),
 					DenseRank: h.GetDenseRank(), LexicalRank: h.GetLexicalRank(),
-					SupersededBy: h.GetSupersededBy(), Context: contextNotes(h.GetContext()),
+					SupersededBy: h.GetSupersededBy(), Context: contextNotes(h.GetContext()), RerankScore: h.GetRerankScore(),
 				}})
 			}
 		}
@@ -368,7 +376,7 @@ func newServer(svc *service.Service, o Options, agent string) *mcp.Server {
 		if len(all) > k {
 			all = all[:k]
 		}
-		out := RecallOut{Note: dataNote, Mode: mode, Passages: make([]Passage, len(all))}
+		out := RecallOut{Note: dataNote, Mode: mode, Reranked: anyHits && reranked, Passages: make([]Passage, len(all))}
 		for i, s := range all {
 			out.Passages[i] = s.p
 		}

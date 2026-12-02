@@ -14,6 +14,7 @@ import (
 	"github.com/nickglynn/memorydb/bindings/go/memory"
 	"github.com/nickglynn/memorydb/internal/embed"
 	"github.com/nickglynn/memorydb/internal/embed/wordpiece"
+	"github.com/nickglynn/memorydb/internal/rerank"
 )
 
 // Config is the complete runtime configuration.
@@ -38,6 +39,9 @@ type Config struct {
 	DrainTimeout   time.Duration
 
 	Embed embed.Config
+
+	Rerank           rerank.Config
+	RerankCandidates int
 }
 
 // Defaults (documented in README).
@@ -168,6 +172,26 @@ func LoadFrom(get Getenv) (*Config, error) {
 	e.ProfileID = str("MEMORY_PROFILE_ID", "")
 	e.BatchSize = posInt("MEMORY_EMBED_BATCH", DefaultEmbedBatch)
 	e.Timeout = dur("MEMORY_EMBED_TIMEOUT", DefaultEmbedTimeout)
+	rr := &c.Rerank
+	rr.Provider = strings.ToLower(str("MEMORY_RERANK_PROVIDER", "none"))
+	rr.URL = str("MEMORY_RERANK_URL", "")
+	rr.Model = str("MEMORY_RERANK_MODEL", "")
+	rr.Revision = str("MEMORY_RERANK_REVISION", "")
+	rr.Timeout = e.Timeout
+	switch rr.Provider {
+	case "none":
+	case "llamacpp":
+		if rr.URL == "" || rr.Model == "" || rr.Revision == "" {
+			errs = append(errs, "MEMORY_RERANK_PROVIDER=llamacpp requires MEMORY_RERANK_URL, MEMORY_RERANK_MODEL and MEMORY_RERANK_REVISION")
+		}
+	default:
+		errs = append(errs, "MEMORY_RERANK_PROVIDER: want none|llamacpp")
+	}
+	if rc := u64("MEMORY_RERANK_CANDIDATES", 30); rc < 1 || rc > 100 {
+		errs = append(errs, "MEMORY_RERANK_CANDIDATES: must be in 1..100")
+	} else {
+		c.RerankCandidates = int(rc)
+	}
 	switch e.Provider {
 	case "none":
 	case "llamacpp", "ollama":

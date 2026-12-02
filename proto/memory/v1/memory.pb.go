@@ -476,9 +476,15 @@ type SearchRequest struct {
 	RecencyHalfLifeDays float64 `protobuf:"fixed64,10,opt,name=recency_half_life_days,json=recencyHalfLifeDays,proto3" json:"recency_half_life_days,omitempty"`
 	// Conversation context: up to this many preceding and following events
 	// (0..10) of each hit's conversation, returned as Hit.context.
-	Context       uint32 `protobuf:"varint,11,opt,name=context,proto3" json:"context,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Context uint32 `protobuf:"varint,11,opt,name=context,proto3" json:"context,omitempty"`
+	// Cross-encoder reranking of the top rerank_candidates. Unset: on when the
+	// server has a reranker (MEMORY_RERANK_PROVIDER) and the query has text.
+	// true without a reranker -> UNAVAILABLE; false -> never.
+	Rerank *bool `protobuf:"varint,12,opt,name=rerank,proto3,oneof" json:"rerank,omitempty"`
+	// Candidates reranked (1..100; 0 = server default, 30). At least top_k.
+	RerankCandidates uint32 `protobuf:"varint,13,opt,name=rerank_candidates,json=rerankCandidates,proto3" json:"rerank_candidates,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SearchRequest) Reset() {
@@ -595,6 +601,20 @@ func (x *SearchRequest) GetRecencyHalfLifeDays() float64 {
 func (x *SearchRequest) GetContext() uint32 {
 	if x != nil {
 		return x.Context
+	}
+	return 0
+}
+
+func (x *SearchRequest) GetRerank() bool {
+	if x != nil && x.Rerank != nil {
+		return *x.Rerank
+	}
+	return false
+}
+
+func (x *SearchRequest) GetRerankCandidates() uint32 {
+	if x != nil {
+		return x.RerankCandidates
 	}
 	return 0
 }
@@ -738,7 +758,9 @@ type Hit struct {
 	// Score before the recency adjustment (equals score when recency is off).
 	Relevance float32 `protobuf:"fixed32,18,opt,name=relevance,proto3" json:"relevance,omitempty"`
 	// Conversation context around this hit's event (when requested).
-	Context       []*ContextEvent `protobuf:"bytes,19,rep,name=context,proto3" json:"context,omitempty"`
+	Context []*ContextEvent `protobuf:"bytes,19,rep,name=context,proto3" json:"context,omitempty"`
+	// Raw cross-encoder score when reranked (relevance = sigmoid(rerank_score)).
+	RerankScore   float32 `protobuf:"fixed32,20,opt,name=rerank_score,json=rerankScore,proto3" json:"rerank_score,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -906,6 +928,13 @@ func (x *Hit) GetContext() []*ContextEvent {
 	return nil
 }
 
+func (x *Hit) GetRerankScore() float32 {
+	if x != nil {
+		return x.RerankScore
+	}
+	return 0
+}
+
 type Timings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TotalNs       uint64                 `protobuf:"varint,1,opt,name=total_ns,json=totalNs,proto3" json:"total_ns,omitempty"`
@@ -920,6 +949,7 @@ type Timings struct {
 	GpuNs         uint64                 `protobuf:"varint,10,opt,name=gpu_ns,json=gpuNs,proto3" json:"gpu_ns,omitempty"`
 	BatchSize     uint32                 `protobuf:"varint,11,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
 	LexicalNs     uint64                 `protobuf:"varint,12,opt,name=lexical_ns,json=lexicalNs,proto3" json:"lexical_ns,omitempty"`
+	RerankNs      uint64                 `protobuf:"varint,13,opt,name=rerank_ns,json=rerankNs,proto3" json:"rerank_ns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1038,10 +1068,19 @@ func (x *Timings) GetLexicalNs() uint64 {
 	return 0
 }
 
+func (x *Timings) GetRerankNs() uint64 {
+	if x != nil {
+		return x.RerankNs
+	}
+	return 0
+}
+
 type SearchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Effective search mode: dense | lexical | hybrid.
-	Mode     string `protobuf:"bytes,6,opt,name=mode,proto3" json:"mode,omitempty"`
+	Mode string `protobuf:"bytes,6,opt,name=mode,proto3" json:"mode,omitempty"`
+	// True when the hits were reordered by the cross-encoder reranker.
+	Reranked bool   `protobuf:"varint,7,opt,name=reranked,proto3" json:"reranked,omitempty"`
 	Hits     []*Hit `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
 	Eligible uint64 `protobuf:"varint,2,opt,name=eligible,proto3" json:"eligible,omitempty"`
 	// Effective backend that scored this query.
@@ -1087,6 +1126,13 @@ func (x *SearchResponse) GetMode() string {
 		return x.Mode
 	}
 	return ""
+}
+
+func (x *SearchResponse) GetReranked() bool {
+	if x != nil {
+		return x.Reranked
+	}
+	return false
 }
 
 func (x *SearchResponse) GetHits() []*Hit {
@@ -1694,7 +1740,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"profile_id\x18\x02 \x01(\tR\tprofileId\" \n" +
 	"\x06Vector\x12\x16\n" +
-	"\x06values\x18\x01 \x03(\x02R\x06values\"\xa0\x03\n" +
+	"\x06values\x18\x01 \x03(\x02R\x06values\"\xf5\x03\n" +
 	"\rSearchRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
@@ -1709,9 +1755,12 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\x12include_superseded\x18\t \x01(\bR\x11includeSuperseded\x123\n" +
 	"\x16recency_half_life_days\x18\n" +
 	" \x01(\x01R\x13recencyHalfLifeDays\x12\x18\n" +
-	"\acontext\x18\v \x01(\rR\acontextB\a\n" +
+	"\acontext\x18\v \x01(\rR\acontext\x12\x1b\n" +
+	"\x06rerank\x18\f \x01(\bH\x02R\x06rerank\x88\x01\x01\x12+\n" +
+	"\x11rerank_candidates\x18\r \x01(\rR\x10rerankCandidatesB\a\n" +
 	"\x05queryB\x12\n" +
-	"\x10_conversation_id\"\xd0\x01\n" +
+	"\x10_conversation_idB\t\n" +
+	"\a_rerank\"\xd0\x01\n" +
 	"\fContextEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12\x18\n" +
@@ -1719,7 +1768,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\rcreated_at_ms\x18\x04 \x01(\x03R\vcreatedAtMs\x12\x1a\n" +
 	"\bposition\x18\x05 \x01(\x05R\bposition\x12\x12\n" +
 	"\x04text\x18\x06 \x01(\tR\x04text\x12#\n" +
-	"\rsuperseded_by\x18\a \x01(\tR\fsupersededBy\"\xd1\x04\n" +
+	"\rsuperseded_by\x18\a \x01(\tR\fsupersededBy\"\xf4\x04\n" +
 	"\x03Hit\x12\x19\n" +
 	"\bchunk_id\x18\x01 \x01(\x03R\achunkId\x12\x19\n" +
 	"\bevent_pk\x18\x02 \x01(\x03R\aeventPk\x12\x19\n" +
@@ -1743,7 +1792,8 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\rlexical_score\x18\x10 \x01(\x02R\flexicalScore\x12#\n" +
 	"\rsuperseded_by\x18\x11 \x01(\tR\fsupersededBy\x12\x1c\n" +
 	"\trelevance\x18\x12 \x01(\x02R\trelevance\x121\n" +
-	"\acontext\x18\x13 \x03(\v2\x17.memory.v1.ContextEventR\acontext\"\xdd\x02\n" +
+	"\acontext\x18\x13 \x03(\v2\x17.memory.v1.ContextEventR\acontext\x12!\n" +
+	"\frerank_score\x18\x14 \x01(\x02R\vrerankScore\"\xfa\x02\n" +
 	"\aTimings\x12\x19\n" +
 	"\btotal_ns\x18\x01 \x01(\x04R\atotalNs\x12\x19\n" +
 	"\bembed_ns\x18\x02 \x01(\x04R\aembedNs\x12\x1b\n" +
@@ -1762,9 +1812,11 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"batch_size\x18\v \x01(\rR\tbatchSize\x12\x1d\n" +
 	"\n" +
-	"lexical_ns\x18\f \x01(\x04R\tlexicalNs\"\xcb\x01\n" +
+	"lexical_ns\x18\f \x01(\x04R\tlexicalNs\x12\x1b\n" +
+	"\trerank_ns\x18\r \x01(\x04R\brerankNs\"\xe7\x01\n" +
 	"\x0eSearchResponse\x12\x12\n" +
-	"\x04mode\x18\x06 \x01(\tR\x04mode\x12\"\n" +
+	"\x04mode\x18\x06 \x01(\tR\x04mode\x12\x1a\n" +
+	"\breranked\x18\a \x01(\bR\breranked\x12\"\n" +
 	"\x04hits\x18\x01 \x03(\v2\x0e.memory.v1.HitR\x04hits\x12\x1a\n" +
 	"\beligible\x18\x02 \x01(\x04R\beligible\x12\x18\n" +
 	"\abackend\x18\x03 \x01(\tR\abackend\x12\x1d\n" +

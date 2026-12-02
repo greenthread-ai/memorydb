@@ -139,6 +139,14 @@ class LiveServerTest(unittest.TestCase):
         with self.assertRaises(NotFound):
             self.mem.remember("p2", "x", "y", chunks=[chunk("y", [1, 1, 1, 1])], supersedes=["missing"])
 
+    def test_rerank_unavailable(self) -> None:
+        self.mem.remember("rr", "r1", "billing uses postgres", chunks=[chunk("billing uses postgres", [1, 0, 1, 0])])
+        res = self.mem.recall("rr", vector=[1, 0, 1, 0], query_text="billing", k=1)
+        self.assertFalse(res.reranked)              # no reranker on this server: default off
+        self.assertEqual(res[0].rerank_score, 0.0)
+        with self.assertRaises(Unavailable):        # explicit request is never silently skipped
+            MemoryClient(self.srv.url, retries=0).recall("rr", vector=[1, 0, 1, 0], query_text="billing", rerank=True)
+
     def test_conversation_filter(self) -> None:
         self.mem.remember("eve", "c1-e", "one", conversation_id="c1", chunks=[chunk("one", [1, 0, 0, 1])])
         self.mem.remember("eve", "c2-e", "two", conversation_id="c2", chunks=[chunk("two", [1, 0, 0, 1])])

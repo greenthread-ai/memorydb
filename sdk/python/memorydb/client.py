@@ -145,6 +145,7 @@ class Hit:
     superseded_by: str = ""     # event_id that replaced this one (include_superseded only)
     relevance: float = 0.0      # score before the recency adjustment
     context: tuple[ContextEvent, ...] = ()
+    rerank_score: float = 0.0   # raw cross-encoder score when reranked
 
 
 @dataclass
@@ -157,6 +158,7 @@ class RecallResult:
     eligible: int
     timings_ns: dict[str, int] = field(default_factory=dict)
     mode: str = ""
+    reranked: bool = False
 
     def __iter__(self):
         return iter(self.hits)
@@ -256,7 +258,8 @@ class MemoryClient:
     def recall(self, namespace: str, *, text: str | None = None, vector: Sequence[float] | None = None,
                k: int = 10, conversation_id: str | None = None, mode: str | None = None,
                query_text: str | None = None, include_superseded: bool = False,
-               recency_half_life_days: float = 0.0, context: int = 0) -> RecallResult:
+               recency_half_life_days: float = 0.0, context: int = 0, rerank: bool | None = None,
+               rerank_candidates: int = 0) -> RecallResult:
         """Exact top-k search within ``namespace``.
 
         ``mode``: ``"hybrid"`` (default for text: meaning + exact words, fused by rank),
@@ -267,6 +270,8 @@ class MemoryClient:
         ``recency_half_life_days`` > 0 multiplies relevance by 2^(-age/half-life);
         ``context`` (0-10) adds that many neighbouring events before and after each
         hit (``Hit.context``); ``include_superseded`` also returns replaced events.
+        ``rerank``: None = the server default (on when it has a reranker), True/False to
+        force; ``rerank_candidates`` sets how many top candidates are rescored.
         """
         if (text is None) == (vector is None):
             raise ValueError("pass exactly one of text= or vector=")
@@ -283,6 +288,10 @@ class MemoryClient:
             body["recency_half_life_days"] = float(recency_half_life_days)
         if context:
             body["context"] = int(context)
+        if rerank is not None:
+            body["rerank"] = bool(rerank)
+        if rerank_candidates:
+            body["rerank_candidates"] = int(rerank_candidates)
         if text is not None:
             body["text"] = text
         else:
@@ -299,11 +308,12 @@ class MemoryClient:
                     float(h.get("relevance", h.get("score", 0.0))),
                     tuple(ContextEvent(c.get("event_id", ""), c.get("role", ""), _i(c.get("ordinal")),
                                        _i(c.get("created_at_ms")), int(c.get("position", 0)), c.get("text", ""),
-                                       c.get("superseded_by", "")) for c in h.get("context", [])))
+                                       c.get("superseded_by", "")) for c in h.get("context", [])),
+                    float(h.get("rerank_score", 0.0)))
                 for h in out.get("hits", [])]
         timings = {k2: _i(v) for k2, v in (out.get("timings") or {}).items()}
         return RecallResult(hits, out.get("backend", ""), out.get("profile_id", ""), _i(out.get("eligible")), timings,
-                            out.get("mode", ""))
+                            out.get("mode", ""), bool(out.get("reranked", False)))
 
     def forget(self, namespace: str, event_id: str) -> None:
         """Deletes an event with its chunks and vectors (logical deletion, not forensic erasure)."""

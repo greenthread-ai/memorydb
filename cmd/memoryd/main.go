@@ -26,6 +26,7 @@ import (
 	"github.com/nickglynn/memorydb/internal/httpapi"
 	"github.com/nickglynn/memorydb/internal/lockfile"
 	"github.com/nickglynn/memorydb/internal/mcpapi"
+	"github.com/nickglynn/memorydb/internal/rerank"
 	"github.com/nickglynn/memorydb/internal/service"
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
@@ -59,6 +60,13 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 	if err != nil {
 		return err
 	}
+	rr, err := rerank.New(cfg.Rerank)
+	if err != nil {
+		return err
+	}
+	if rr != nil {
+		log.Info("reranker ready", "provider", rr.Name())
+	}
 	db, err := memory.Open(memory.Options{Path: cfg.DBPath, Backend: cfg.Backend,
 		MaxNativeBytes: cfg.MaxNativeBytes, Profile: cfg.Profile(), AutoGPUMinRows: cfg.AutoGPUMinRows, BatchMax: cfg.BatchMax})
 	if err != nil {
@@ -73,7 +81,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 		"device", st.BackendDevice, "profile", st.ProfileID, "events", st.Events, "vectors", st.Vectors,
 		"native_budget", st.NativeBudget)
 
-	svc := service.New(db, service.Options{Embedder: emb, Logger: log, MaxInFlight: cfg.MaxInFlight,
+	svc := service.New(db, service.Options{Embedder: emb, Reranker: rr, RerankCandidates: cfg.RerankCandidates, Logger: log, MaxInFlight: cfg.MaxInFlight,
 		MaxQueue: cfg.MaxQueue, BackupDir: cfg.BackupDir})
 
 	httpOpts := httpapi.Options{MaxBodyBytes: cfg.MaxBodyBytes, RequestTimeout: cfg.RequestTimeout}

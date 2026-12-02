@@ -30,6 +30,7 @@ import (
 	"github.com/nickglynn/memorydb/internal/config"
 	"github.com/nickglynn/memorydb/internal/embed"
 	"github.com/nickglynn/memorydb/internal/lockfile"
+	"github.com/nickglynn/memorydb/internal/rerank"
 	"github.com/nickglynn/memorydb/internal/service"
 	pb "github.com/nickglynn/memorydb/proto/memory/v1"
 )
@@ -158,7 +159,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	svc := service.New(db, service.Options{Embedder: emb, Logger: log, MaxInFlight: 1, MaxQueue: 0})
+	rr, err := rerank.New(cfg.Rerank)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	svc := service.New(db, service.Options{Embedder: emb, Reranker: rr, RerankCandidates: cfg.RerankCandidates, Logger: log, MaxInFlight: 1, MaxQueue: 0})
 	if err := exec(svc); err != nil {
 		writeErr(stderr, err)
 		return 1

@@ -99,6 +99,12 @@ message SearchRequest {
   // Conversation context: up to this many preceding and following events
   // (0..10) of each hit's conversation, returned as Hit.context.
   uint32 context = 11;
+  // Cross-encoder reranking of the top rerank_candidates. Unset: on when the
+  // server has a reranker (MEMORY_RERANK_PROVIDER) and the query has text.
+  // true without a reranker -> UNAVAILABLE; false -> never.
+  optional bool rerank = 12;
+  // Candidates reranked (1..100; 0 = server default, 30). At least top_k.
+  uint32 rerank_candidates = 13;
 }
 
 // A neighbouring event returned as conversation context (not a hit).
@@ -140,6 +146,8 @@ message Hit {
   float relevance = 18;
   // Conversation context around this hit's event (when requested).
   repeated ContextEvent context = 19;
+  // Raw cross-encoder score when reranked (relevance = sigmoid(rerank_score)).
+  float rerank_score = 20;
 }
 
 message Timings {
@@ -155,11 +163,14 @@ message Timings {
   uint64 gpu_ns = 10;
   uint32 batch_size = 11;
   uint64 lexical_ns = 12;
+  uint64 rerank_ns = 13;
 }
 
 message SearchResponse {
   // Effective search mode: dense | lexical | hybrid.
   string mode = 6;
+  // True when the hits were reordered by the cross-encoder reranker.
+  bool reranked = 7;
   repeated Hit hits = 1;
   uint64 eligible = 2;
   // Effective backend that scored this query.

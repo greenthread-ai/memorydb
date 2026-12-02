@@ -386,3 +386,44 @@ func TestRememberSupersedesRecallContext(t *testing.T) {
 		t.Fatalf("cross-scope supersede: %q", text(res))
 	}
 }
+
+type wordReranker struct{}
+
+func (wordReranker) Name() string { return "words" }
+
+func (wordReranker) Rerank(_ context.Context, q string, docs []string) ([]float32, error) {
+	out := make([]float32, len(docs))
+	for i, d := range docs {
+		for _, w := range strings.Fields(q) {
+			if strings.Contains(d, w) {
+				out[i]++
+			}
+		}
+	}
+	return out, nil
+}
+
+func TestRecallRerank(t *testing.T) {
+	db, err := memory.Open(memory.Options{Path: filepath.Join(t.TempDir(), "r.db"), Backend: memory.BackendCPU,
+		Profile: &memory.Profile{ID: "test", Dim: dim, Provider: "test", Model: "bow", Revision: "1", Tokenizer: "test-words", Normalization: "l2-fp32"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := service.New(db, service.Options{Logger: log, Embedder: bowEmbedder{}, Reranker: wordReranker{}})
+	srv := httptest.NewServer(httpapi.New(svc, httpapi.Options{MCP: Handler(svc, Options{Logger: log})}))
+	t.Cleanup(srv.Close)
+	a := connect(t, srv, "alice", false)
+	for _, n := range []string{"release train leaves tuesday", "the release codename is heron", "heron sightings near the lake"} {
+		call[RememberOut](t, a, "remember", map[string]any{"text": n, "scope": "team"})
+	}
+	r, res := call[RecallOut](t, a, "recall", map[string]any{"query": "release codename heron"})
+	if res.IsError || !r.Reranked || r.Passages[0].Text != "the release codename is heron" || r.Passages[0].RerankScore != 3 {
+		t.Fatalf("rerank recall %+v %q", r, text(res))
+	}
+	off, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "release codename heron", "rerank": false})
+	if off.Reranked {
+		t.Fatal("rerank=false")
+	}
+}

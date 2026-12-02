@@ -88,3 +88,25 @@ func TestOllamaProfileTokenizer(t *testing.T) {
 		t.Fatalf("profile %+v", p)
 	}
 }
+
+func TestRerankConfig(t *testing.T) {
+	c, err := LoadFrom(env(nil))
+	if err != nil || c.Rerank.Provider != "none" || c.RerankCandidates != 30 {
+		t.Fatalf("defaults: %+v %v", c.Rerank, err)
+	}
+	c, err = LoadFrom(env(map[string]string{"MEMORY_RERANK_PROVIDER": "llamacpp", "MEMORY_RERANK_URL": "http://127.0.0.1:8095",
+		"MEMORY_RERANK_MODEL": "bge-reranker-v2-m3", "MEMORY_RERANK_REVISION": "sha256:ab", "MEMORY_RERANK_CANDIDATES": "50"}))
+	if err != nil || c.Rerank.URL != "http://127.0.0.1:8095" || c.RerankCandidates != 50 {
+		t.Fatalf("llamacpp: %+v %v", c.Rerank, err)
+	}
+	for _, bad := range []map[string]string{
+		{"MEMORY_RERANK_PROVIDER": "llamacpp"},
+		{"MEMORY_RERANK_PROVIDER": "cohere"},
+		{"MEMORY_RERANK_CANDIDATES": "0"},
+		{"MEMORY_RERANK_CANDIDATES": "101"},
+	} {
+		if _, err := LoadFrom(env(bad)); err == nil {
+			t.Errorf("%v: expected error", bad)
+		}
+	}
+}
