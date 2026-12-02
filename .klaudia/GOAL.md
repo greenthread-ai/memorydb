@@ -144,7 +144,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [x] **Default search mode is dense** for text queries in HTTP, gRPC, MCP `recall` and the SDK. `mode=hybrid|lexical` stays available. H3 stays recorded as not met; any later hybrid tuning (dense-weighted RRF, stop words) needs a fresh run of both suites before it can become the default again.
 - [x] **With auth on, global `Stats` counters are admin-only.** Non-admin tokens still get the backend and profile fields (MCP `memory_stats` keeps working) plus counts for their own namespaces. Test it.
 - [x] **The team namespace is `team/<name>` in both modes.** With auth off, `<name>` is `MEMORY_MCP_TEAM` (default `team`, giving `team/team`). Turning auth on with a matching token team then keeps team notes reachable. Assume existing V0.2 team notes are demo data: note the change in the README. Add a `memoryctl` move command only if the user asks.
-- [ ] **Security stays opt-in; the default just works.** No token file, no TLS, loopback only. The README gets a "Securing MemoryDB" section covering:
+- [x] **Security stays opt-in; the default just works.** No token file, no TLS, loopback only. The README gets a "Securing MemoryDB" section covering:
   - when you need security;
   - creating tokens (`memoryctl token add`);
   - setting `MEMORY_AUTH_FILE`;
@@ -154,7 +154,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - a clear statement that auth plus TLS are essential for distributed or production deployments.
 
 ### Phase 7 — Docs and final verification
-- [ ] README: search modes, rerank and recency, supersede, context, auth/tokens/scopes, quotas/TTL, and the long-memory evaluation results with their limits.
+- [x] README: search modes, rerank and recency, supersede, context, auth/tokens/scopes, quotas/TTL, and the long-memory evaluation results with their limits.
 - [ ] The full Verify block passes on a quiet machine. `make demo-mcp` is re-run with auth on (two tokens, project scope) and recorded in `docs/mcp-demo.md`.
 
 ## Verify
@@ -175,7 +175,7 @@ make demo-mcp
 - [x] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
 - [x] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
 - [x] Phase 6 — Quotas, TTL sweeper, duplicate detection
-- [ ] Phase 6b — User decisions: dense default, admin-only global stats, `team/<name>` in both modes, security docs
+- [x] Phase 6b — User decisions: dense default, admin-only global stats, `team/<name>` in both modes, security docs
 - [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
 
 ### Status at loop stop (after 8daff76)
@@ -195,82 +195,14 @@ make demo-mcp
 - **User decisions (2026-12-02):** all three accepted; see Phase 6b. Security stays off by default with documentation on enabling it.
   - Insecure-by-default decided and implemented (see the amended Phase 5 item). The README trust-model bullets and env table were updated; the full "Securing MemoryDB" section is still Phase 6b.
 - **Phase 6b code done** (e73ba9d): dense default (service `searchMode`, MCP `recall`, proto and SDK docs; tests updated); global `Stats` under auth for non-admins returns only dim/profile/backend/abi with `redacted: true` (proto field 27; tested in `cmd/memoryd/auth_test.go`); MCP team namespace `team/<name>` with auth off (`MEMORY_MCP_TEAM` must be a valid name); the demo script and README env table were updated. `make test` and `make sdk-test` pass.
-- **Single best next step:** the README pass, which closes the last Phase 6b item and the Phase 7 README item together. It needs:
-  - search modes (dense default; hybrid/lexical; rerank; recency; supersede; context);
-  - a "Securing MemoryDB" section (opt-in auth, tokens, scopes, read-only, TLS, `MEMORY_REQUIRE_SECURE`, production warning);
-  - quotas, TTL and dedupe;
-  - the evaluation results with H3 not met.
-  Then re-run `make demo-mcp` with auth on and record it in `docs/mcp-demo.md`; then the quiet-machine Verify block.
-
-### Notes
-
-- **Stale-fact warning:** the first engine bullet below says the schema has one migration; that is historical. The schema is now at `user_version` 4 and the ABI at v8.
-
-- **Starting point:** V0.2 complete at 621da40; licence and gitignore in b6117b5; the V0.2 spec is archived as `docs/goal-v02.md`.
-- **Engine facts:**
-  - The schema has one migration (`src/core/schema.c`, `k_migrations`, `user_version` = 1). FTS5 is already compiled into the vendored SQLite (`-DSQLITE_ENABLE_FTS5`).
-  - Chunks store byte offsets into `events.text`; the FTS content is the chunk span.
-  - Search runs: pin snapshot, score (batched), top-k, hydrate on a pooled read connection. Lexical candidates come from SQLite on the read connection, filtered by namespace and conversation through a join.
-- **Local llama.cpp build:** `llama-server --help` lists `--reranking`/`--rerank` and `--pooling rank`. Verify the endpoint (`/v1/rerank`) and pick a pinned GGUF reranker (e.g. bge-reranker-v2-m3) in Phase 3.
-- **Phase 1 engine done (9f3d3d8):**
-  - Migration v2 adds `chunks_fts` (contentless FTS5 with deletes, backfilled).
-  - Index rows are maintained in the append/delete transactions.
-  - Modes dense/lexical/hybrid in `mem_search_request`, ABI v5. Old-ABI callers fall back to dense.
-  - Lexical BM25 runs on the reader pool, with namespace and conversation joined before ranking.
-  - Hybrid is reciprocal rank fusion (k=60, N=max(50,5k)).
-  - Per-hit `dense_rank`/`lexical_rank`/`dense_score`/`lexical_score`; `timings.lexical_ns`.
-  - `tests/c/test_lexical.c` (6,409 checks) is in `make test` and `sanitize`. All suites pass, including tsan and test-metal.
-  - Note: BM25 corpus statistics (IDF) are global to the database, not per namespace; only the ranked candidate set is per namespace.
-- **Build fix (same commit):** the Makefile exports `CGO_CFLAGS` with a hash of `include/memory.h`. Go's cache ignored the header change and the binding read hits with the old layout (segfault). Use make targets for Go builds.
-- **Phase 1 exposure done (30ddebc):**
-  - Proto `SearchRequest.mode` is a plain string (dense|lexical|hybrid, friendly for HTTP JSON), plus `query_text` (lexical text beside a precomputed vector) and `SearchResponse.mode`.
-  - Hits carry dense/lexical rank and score; timings carry `lexical_ns`.
-  - Service defaults: text → hybrid, vector → dense (hybrid if `query_text` is given).
-  - Text is embedded only when the mode needs a vector, so **lexical works with no embedding provider**.
-  - MCP `recall.mode` defaults to hybrid; SDK `recall(mode=, query_text=)`.
-  - Tests at every layer; the full suite passes.
-- **Phase 1 complete.**
-- **Phase 2 supersede (engine) done (ff90512):**
-  - Migration v3 `events.superseded_by` (ON DELETE SET NULL, so deleting the newer event un-supersedes).
-  - `mem_event_input.supersedes[]` is set in the append transaction; replays verify; an unknown target returns NOT_FOUND and rolls back the batch.
-  - A snapshot `sup` bitmap mirrors tombstones: set after commit, rebuilt from SQLite, kept through compaction, cleared on delete of the newer event.
-  - Search hides superseded events in every mode; `include_superseded` opts in (per batch member); hits carry `superseded_by`.
-  - ABI v6. `tests/c/test_supersede.c` (265 checks on cpu-ref/cpu/metal, plus a mixed-filter concurrency test) is in test, sanitize and tsan.
-  - `test_lexical`'s migration test now builds a genuine schema-1 database (frozen v1 DDL plus data copy).
-- **Phase 2 done (see the git log for "V0.3 Phase 2"):**
-  - `mem_conversation_window` (ABI v7).
-  - Recency is applied in the service after fusion (so it can follow Phase 3 reranking), over-fetching max(50,5k) candidates; `Hit.relevance` keeps the pre-recency score.
-  - Context per hit; `supersedes` / `include_superseded` everywhere.
-  - Tests at C, binding, service (injectable clock), gRPC, MCP and SDK level; the full suite passes.
-  - Caveat: recency multiplies the relevance, so a negative relevance (possible for dense cosine) moves toward 0 with age. Documented in the proto comment; only matters for anti-correlated hits.
-- **Phase 3 done (326e9d3):**
-  - `scripts/rerank-server.sh` on :8095 serves bge-reranker-v2-m3 Q8_0 (pinned, SHA-256 verified, Apache-2.0).
-  - `internal/rerank` llamacpp provider.
-  - The service reranks the top `rerank_candidates` (default 30, at least k). Relevance is sigmoid(logit) before recency; `rerank_score` keeps the logit.
-  - No native slot is held during the provider call. Exposed in proto, HTTP, gRPC, MCP and SDK.
-  - Live check with both real servers: the correct order, in 50 ms.
-  - Both model servers are stopped after the run.
-- **Phase 4 done (harness 3d0ef09, duplicate-session fix a0c074b, results and decision 9480ab6):**
-  - Official run `bench/results/20261202T011102Z-a0c074b-longmem` (60 questions, 29,866 turns, 45,521 chunks, 19 min); `docs/decision.md` has a long-memory section.
-  - **H1 met:** session R@5 is 1.0 for both dense and hybrid, a ceiling effect, so it doesn't discriminate.
-  - **H2 met:** session R@1 0.917 → 0.967 with rerank.
-  - **H3 NOT met:** on fixtures/real, hybrid R@10 0.848 and lexical 0.667 fall below dense 1.000; hybrid+rerank 1.000.
-  - **Other findings:**
-    - Rerank lowers turn-level R@1 (0.550 → 0.417).
-    - Rerank costs p50 2.4 s vs 24 ms for hybrid.
-    - Lexical alone is weak on preference questions (session R@5 0.60).
-  - **Duplicate sessions:** 13/500 LongMemEval haystacks repeat a session with the same content and another date. Both occurrences are ingested (an ingestion fix, not a design change).
-- **Product consequence to raise with the user (do not re-scope H3):** text queries default to hybrid (Phase 1), which helps on LongMemEval but hurts small memories like `fixtures/real`. The likely cause is that OR-ing every query word, including stop words, gives noisy lexical candidates in tiny namespaces.
-  - Options for a later, separately measured change: drop stop words or require at least k matching terms in the lexical query, or weight RRF towards dense, or keep the dense default.
-  - Any such change needs a fresh evaluation run.
-- **Phase 5 progress:**
-  - Checkpoint 1886355: `internal/auth` (JSON token file, SHA-256 only, constant-time compare, reload on change, `mdb_` tokens), service `authorize` (401/403; read-only cannot write; namespaces `agent/<a>`, `team/<t>`, listed `project/<p>` only; backup admin-only), HTTP bearer middleware on `/v1` and `/mcp` (health exempt), gRPC `AuthInterceptor`, MCP identity from the token with `X-Memory-Agent`/path conflicts rejected, scopes private|team|project|all.
-  - c8ea4a0: config `MEMORY_AUTH_FILE`, `MEMORY_TLS_CERT`/`KEY` (pair required; non-loopback only with auth+TLS, tested); memoryd opens the store, serves HTTPS and gRPC TLS, logs auth/tls; `memoryctl token add|list|revoke` (`-file` or `$MEMORY_AUTH_FILE`, prints token once, list shows a 12-hex id, revoke by `-id` prefix or `-agent`); `cmd/memoryd/auth_test.go` checks HTTPS+gRPC isolation (agent/team/project), read-only, 401s, admin-only backup, health exempt.
-  - Decision: global `Stats` stays open to any authenticated caller (aggregate counters only; MCP `stats` uses it for backend/profile).
-  - 0917dd7: `internal/mcpapi/auth_test.go` — token identity, conflicting header/path 403, no/unknown token 401, team from token (configured MCP team ignored), listed-project only, scope `all` = private+team+listed projects, read-only remember/forget denied, cross-team forget cannot reach another team; auth-off unchanged.
-  - Decision: with auth off the team namespace stays `MEMORY_MCP_TEAM` verbatim (default `team`, as in V0.2) so existing team notes remain reachable; with auth on it is `team/<team>` from the token. JSON only (no TOML) for the token file.
-- **Phase 6 progress:**
-  - 9ed0227 engine (ABI 8, schema 4): `mem_event_input.expires_at_ms`; `mem_append_ex(opts)` with `writer`, `now_ms`, `max_events`, `max_bytes_per_day`, `dedupe`; `mem_append_result.duplicate`/`duplicate_of`; `mem_delete_expired(now, max, &deleted, &next_expiry)` (normal delete path); `mem_writer_usage`. Dedupe = same namespace + role (MCP author) + exact text, live (not superseded/expired), via index `(namespace, role, length(text))`; events with supersedes never dedupe; replay by id wins. Quotas are checked inside the append transaction (batch all-or-nothing, concurrent writers cannot overshoot, MEM_ERR_RESOURCE); bytes/day per UTC day in `writer_usage` (deletes do not refund), max events = writer's stored events. `tests/c/test_hygiene.c` (also under sanitize and tsan).
-  - Design for expiry visibility: the service keeps the earliest expiry (from `mem_delete_expired`'s `next_expiry_ms` and appends) and sweeps synchronously before any search/context when `now >= next`, plus a periodic background sweeper — so expired events are never returned through the service.
-  - a56a0bc service wiring: binding `AppendWith(AppendOptions)`, `Event.ExpiresAtMs`, `AppendResult.Duplicate/DuplicateOf`, `DeleteExpired`, `WriterUsage`. Service: writer = token agent (auth on) or `service.WithWriter` (MCP with auth off); raw API with auth off has no writer and no quota. Quotas come from `MEMORY_QUOTA_MAX_EVENTS` and `MEMORY_QUOTA_BYTES_PER_DAY`, overridden by a token entry's non-zero `max_events`/`max_bytes_per_day`; exceeding one gives KindResource → HTTP 429 / gRPC RESOURCE_EXHAUSTED. Proto adds `Event.ttl_seconds` (bounded at 100 years), `AppendRequest.dedupe` and `AppendResult.duplicate`/`duplicate_of`. Expiry: `Options.Now` clock; the next expiry is tracked under a mutex; `Search` sweeps first whenever it is due, so expired events are never returned (tested at the exact millisecond); `RunSweeper` runs every `MEMORY_TTL_SWEEP_INTERVAL` (default 1m). MCP `remember` always dedupes and returns `duplicate: true` with the existing id; it takes `ttl_days`. SDK: `token=`, `ttl_seconds`, `dedupe`, `RememberResult.duplicate`, `Unauthenticated`/`PermissionDenied`, and quota 429s are not retried. Tests are in binding `TestHygiene`, `internal/service/hygiene_test.go` (fake clock, sweeper, quotas incl. token override), `httpapi/hygiene_test.go` (429 JSON), mcpapi `TestRememberDedupeTTLQuota` and SDK `test_dedupe_and_ttl` + `AuthServerTest`.
-  - Known trade-off: dedupe runs after embedding, so a duplicate still costs one embed call.
+- **README done** (0e21983):
+  - V0.3 summary;
+  - MCP tools table (project scope, `supersedes`, `ttl_days`, duplicate, recall options);
+  - new sections: Retrieval (modes, rerank, recency, supersede, context, why dense is the default), Securing MemoryDB (opt-in tokens, scopes, read-only, admin, MCP headers, TLS, `MEMORY_REQUIRE_SECURE`, production warning), Memory hygiene, and Long-memory evaluation (table, H1–H3, limits);
+  - env table (rerank, quota and sweep vars), error table (401/403), SDK options and layout.
+- **Single best next step:** make `scripts/mcp-klaudia-demo.sh` (`make demo-mcp`) run with auth on:
+  - create two tokens with `memoryctl token add`, with a shared team and project;
+  - give each klaudia agent its `Authorization` header instead of `X-Memory-Agent`;
+  - check project-scope sharing and that a cross-agent private read is refused;
+  - run it live (needs klaudia + the embed server; stop the servers afterwards) and record it in `docs/mcp-demo.md`.
+  Then run the full Verify block on a quiet machine and tick Phase 7.
