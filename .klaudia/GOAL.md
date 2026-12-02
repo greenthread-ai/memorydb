@@ -175,7 +175,7 @@ make demo-mcp
   - Context per hit; `supersedes` / `include_superseded` everywhere.
   - Tests at C, binding, service (injectable clock), gRPC, MCP and SDK level; the full suite passes.
   - Caveat: recency multiplies the relevance, so a negative relevance (possible for dense cosine) moves toward 0 with age. Documented in the proto comment; only matters for anti-correlated hits.
-- **Phase 3 done (f3c1c63):**
+- **Phase 3 done (326e9d3):**
   - `scripts/rerank-server.sh` on :8095 serves bge-reranker-v2-m3 Q8_0 (pinned, SHA-256 verified, Apache-2.0).
   - `internal/rerank` llamacpp provider.
   - The service reranks the top `rerank_candidates` (default 30, at least k). Relevance is sigmoid(logit) before recency; `rerank_score` keeps the logit.
