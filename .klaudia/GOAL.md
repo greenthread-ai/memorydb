@@ -1,6 +1,6 @@
 # MemoryDB — V0.2 Goal Spec: shared agent memory over MCP
 
-Status: in progress | Target: Apple Silicon M2 Air, 16 GB | Predecessors: V0 (`docs/goal-v0.md`), V0.1 (`docs/goal-v01.md`, closed 2026-12-02)
+Status: **complete 2026-12-02** (all criteria met; Verify PASS) | Target: Apple Silicon M2 Air, 16 GB | Predecessors: V0 (`docs/goal-v0.md`), V0.1 (`docs/goal-v01.md`, closed 2026-12-02)
 
 ## Objective
 
@@ -70,9 +70,9 @@ Success is shown end to end: two separate headless `klaudia` runs (the harness i
 - [x] The demo has been run successfully on this machine; output and the exact commands are recorded in `docs/mcp-demo.md`.
 
 ### Phase 3 — Packaging and docs
-- [ ] `sdk/python` has a `pyproject.toml` (stdlib-only, no runtime dependencies, Python ≥ 3.10). `pip install -e sdk/python` works in a temporary venv, and `make sdk-test` still passes.
-- [ ] README section "Shared memory for your agents in 5 minutes": embedding server → `memoryd` → `.mcp.json` snippets for klaudia and Claude Code (HTTP with header), the tool list, scopes, and the trust-model and prompt-injection notes.
-- [ ] `make verify` passes; a `make test` run includes the MCP tests.
+- [x] `sdk/python` has a `pyproject.toml` (stdlib-only, no runtime dependencies, Python ≥ 3.10). `pip install -e sdk/python` works in a temporary venv, and `make sdk-test` still passes.
+- [x] README section "Shared memory for your agents in 5 minutes": embedding server → `memoryd` → `.mcp.json` snippets for klaudia and Claude Code (HTTP with header), the tool list, scopes, and the trust-model and prompt-injection notes.
+- [x] `make verify` passes; a `make test` run includes the MCP tests.
 
 ## Verify
 
@@ -86,7 +86,7 @@ scripts/embed-server.sh start && make demo-mcp
 
 - [x] Phase 1 — `/mcp` endpoint in memoryd (go-sdk v1.8.0): identity → namespaces, remember/recall/forget/memory_stats, framing, limits, Go integration tests
 - [x] Phase 2 — Live multi-agent test with headless klaudia (`make demo-mcp`), recorded in `docs/mcp-demo.md`
-- [ ] Phase 3 — Python SDK pip-installable, README "shared memory in 5 minutes", `make verify`
+- [x] Phase 3 — Python SDK pip-installable, README "shared memory in 5 minutes", `make verify`
 
 ### Notes
 
@@ -107,7 +107,13 @@ scripts/embed-server.sh start && make demo-mcp
   - **klaudia bug found:** `inputSchemaParam` in `pkg/agent/loop.go` drops `input_schema` for parameterless MCP tools, so the API rejects every request.
   - Workaround here: `memory_stats` has an optional `scope`, and a test asserts every tool has non-empty `properties`.
   - The bug was reported to the user and needs a fix in the klaudia repo (not changed here).
-- **Next step: Phase 3.**
-  1. Add `sdk/python/pyproject.toml` (stdlib, Python ≥ 3.10, no dependencies) and verify `pip install -e sdk/python` in a temp venv under `.run/`.
-  2. Add the README section "Shared memory for your agents in 5 minutes": embed server → `memoryd` → `.mcp.json` for klaudia and Claude Code (`{"type":"http","url":"http://127.0.0.1:7700/mcp","headers":{"X-Memory-Agent":"<name>"}}`), the tools, scopes, trust model and injection framing. Document `MEMORY_MCP` and `MEMORY_MCP_TEAM` in the env table.
-  3. Run `make verify` and `sdk-test`, then tick Phase 3.
+- **Phase 3 done (9e83ce7):**
+  - `sdk/python/pyproject.toml` and README; `pip install -e` verified in a fresh venv (pip fetches setuptools once to build).
+  - Root README: MCP in the overview and V0.2 status, the 5-minute guide (commands verified verbatim on the default port, header and path identity), env vars `MEMORY_BATCH_MAX` / `MEMORY_MCP` / `MEMORY_MCP_TEAM`, the `demo-mcp` target, and the trust-model bullet.
+  - Full Verify block PASS (`.run/verify-v02.log`): doctor, build, test (including the MCP tests), sanitize, tsan, test-metal, verify, sdk-test.
+- **V0.2 complete:** all criteria met. The live `make demo-mcp` PASS was recorded in Phase 2 (`docs/mcp-demo.md`).
+- **Follow-ups (not V0.2 criteria):**
+  - the user is fixing the klaudia parameterless-schema bug in the klaudia repo;
+  - per-team and per-project scoping;
+  - auth for non-loopback use;
+  - V0.3 performance (FP16/int8 or ANN).
