@@ -210,7 +210,7 @@ make demo-mcp
   - No native slot is held during the provider call. Exposed in proto, HTTP, gRPC, MCP and SDK.
   - Live check with both real servers: the correct order, in 50 ms.
   - Both model servers are stopped after the run.
-- **Phase 4 done (harness 3d0ef09, duplicate-session fix a0c074b, results and decision 5cb1d5a):**
+- **Phase 4 done (harness 3d0ef09, duplicate-session fix a0c074b, results and decision 9480ab6):**
   - Official run `bench/results/20261202T011102Z-a0c074b-longmem` (60 questions, 29,866 turns, 45,521 chunks, 19 min); `docs/decision.md` has a long-memory section.
   - **H1 met:** session R@5 is 1.0 for both dense and hybrid, a ceiling effect, so it doesn't discriminate.
   - **H2 met:** session R@1 0.917 → 0.967 with rerank.
