@@ -42,6 +42,26 @@ type Config struct {
 
 	Rerank           rerank.Config
 	RerankCandidates int
+
+	// AuthFile enables bearer-token auth (JSON token file, see internal/auth).
+	AuthFile string
+	// TLSCert/TLSKey enable TLS on both listeners. Non-loopback listen
+	// addresses are accepted only with AuthFile and TLS configured.
+	TLSCert string
+	TLSKey  string
+}
+
+// TLS reports whether TLS is configured.
+func (c *Config) TLS() bool { return c.TLSCert != "" && c.TLSKey != "" }
+
+// isAddrSyntaxOK reports whether addr is a well-formed host:port.
+func isAddrSyntaxOK(addr string) bool {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	_, err = strconv.ParseUint(port, 10, 16)
+	return err == nil
 }
 
 // Defaults (documented in README).
@@ -117,9 +137,18 @@ func LoadFrom(get Getenv) (*Config, error) {
 	c.Backend = b
 	c.HTTPAddr = str("MEMORY_HTTP_ADDR", DefaultHTTPAddr)
 	c.GRPCAddr = str("MEMORY_GRPC_ADDR", DefaultGRPCAddr)
+	c.AuthFile = str("MEMORY_AUTH_FILE", "")
+	c.TLSCert = str("MEMORY_TLS_CERT", "")
+	c.TLSKey = str("MEMORY_TLS_KEY", "")
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		errs = append(errs, "MEMORY_TLS_CERT and MEMORY_TLS_KEY must be set together")
+	}
+	secure := c.AuthFile != "" && c.TLS()
 	for _, kv := range [][2]string{{"MEMORY_HTTP_ADDR", c.HTTPAddr}, {"MEMORY_GRPC_ADDR", c.GRPCAddr}} {
 		if err := CheckLoopback(kv[1]); err != nil {
-			errs = append(errs, kv[0]+": "+err.Error())
+			if !secure || !isAddrSyntaxOK(kv[1]) {
+				errs = append(errs, kv[0]+": "+err.Error()+" (non-loopback requires MEMORY_AUTH_FILE and MEMORY_TLS_CERT/KEY)")
+			}
 		}
 	}
 	c.MaxNativeBytes = u64("MEMORY_MAX_NATIVE_BYTES", DefaultMaxNativeBytes)
@@ -250,8 +279,8 @@ func tokenizerName(e embed.Config) string {
 	return e.Provider + "-tokenize:" + e.Model + "@" + e.Revision
 }
 
-// CheckLoopback rejects listen addresses that are not loopback (V0 is a
-// single-trust-domain local service).
+// CheckLoopback rejects listen addresses that are not loopback. LoadFrom
+// waives it only when auth and TLS are both configured.
 func CheckLoopback(addr string) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

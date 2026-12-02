@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,10 +18,12 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/greenthread-ai/memorydb/bindings/go/memory"
+	"github.com/greenthread-ai/memorydb/internal/auth"
 	"github.com/greenthread-ai/memorydb/internal/config"
 	"github.com/greenthread-ai/memorydb/internal/embed"
 	"github.com/greenthread-ai/memorydb/internal/httpapi"
@@ -81,10 +84,26 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 		"device", st.BackendDevice, "profile", st.ProfileID, "events", st.Events, "vectors", st.Vectors,
 		"native_budget", st.NativeBudget)
 
-	svc := service.New(db, service.Options{Embedder: emb, Reranker: rr, RerankCandidates: cfg.RerankCandidates, Logger: log, MaxInFlight: cfg.MaxInFlight,
-		MaxQueue: cfg.MaxQueue, BackupDir: cfg.BackupDir})
+	var store *auth.Store
+	if cfg.AuthFile != "" {
+		if store, err = auth.Open(cfg.AuthFile); err != nil {
+			return fmt.Errorf("auth file: %w", err)
+		}
+		log.Info("auth enabled", "file", cfg.AuthFile)
+	}
+	var tlsCfg *tls.Config
+	if cfg.TLS() {
+		cert, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
+		if err != nil {
+			return fmt.Errorf("tls: %w", err)
+		}
+		tlsCfg = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	}
 
-	httpOpts := httpapi.Options{MaxBodyBytes: cfg.MaxBodyBytes, RequestTimeout: cfg.RequestTimeout}
+	svc := service.New(db, service.Options{Embedder: emb, Reranker: rr, RerankCandidates: cfg.RerankCandidates, Logger: log, MaxInFlight: cfg.MaxInFlight,
+		MaxQueue: cfg.MaxQueue, BackupDir: cfg.BackupDir, AuthRequired: store != nil})
+
+	httpOpts := httpapi.Options{MaxBodyBytes: cfg.MaxBodyBytes, RequestTimeout: cfg.RequestTimeout, Auth: store}
 	if cfg.MCP {
 		httpOpts.MCP = mcpapi.Handler(svc, mcpapi.Options{Team: cfg.MCPTeam, MaxBodyBytes: cfg.MaxBodyBytes, Logger: log})
 		if emb == nil {
@@ -109,15 +128,26 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	grpcSrv := grpc.NewServer(
-		grpc.MaxRecvMsgSize(int(cfg.MaxBodyBytes)),
-		grpc.ConnectionTimeout(5*time.Second),
-		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+	interceptors := []grpc.UnaryServerInterceptor{
+		func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 			ctx, cancel := context.WithTimeout(ctx, cfg.RequestTimeout)
 			defer cancel()
 			return h(ctx, req)
-		}),
-	)
+		},
+	}
+	if store != nil {
+		interceptors = append(interceptors, service.AuthInterceptor(store))
+	}
+	grpcOpts := []grpc.ServerOption{
+		grpc.MaxRecvMsgSize(int(cfg.MaxBodyBytes)),
+		grpc.ConnectionTimeout(5 * time.Second),
+		grpc.ChainUnaryInterceptor(interceptors...),
+	}
+	if tlsCfg != nil {
+		grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+		hl = tls.NewListener(hl, tlsCfg)
+	}
+	grpcSrv := grpc.NewServer(grpcOpts...)
 	pb.RegisterMemoryServiceServer(grpcSrv, &service.GRPC{S: svc})
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(grpcSrv, hs)
@@ -134,7 +164,7 @@ func run(ctx context.Context, cfg *config.Config, log *slog.Logger, ready chan<-
 			errc <- fmt.Errorf("grpc: %w", err)
 		}
 	}()
-	log.Info("listening", "http", hl.Addr().String(), "grpc", gl.Addr().String(), "mcp", cfg.MCP)
+	log.Info("listening", "http", hl.Addr().String(), "grpc", gl.Addr().String(), "mcp", cfg.MCP, "tls", tlsCfg != nil, "auth", store != nil)
 	if ready != nil {
 		ready <- Listening{HTTP: hl.Addr().String(), GRPC: gl.Addr().String()}
 	}

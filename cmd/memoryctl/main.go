@@ -7,6 +7,7 @@
 //	memoryctl delete -namespace NS -event-id ID
 //	memoryctl stats
 //	memoryctl backup -out PATH
+//	memoryctl token add|list|revoke [-file F] ...   # manage MEMORY_AUTH_FILE (no DB access)
 //
 // Global: -db PATH overrides MEMORY_DB_PATH; other settings use MEMORY_* env.
 package main
@@ -39,7 +40,7 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 }
 
-const usage = `usage: memoryctl [-db PATH] <ingest|search|delete|stats|backup> [flags]`
+const usage = `usage: memoryctl [-db PATH] <ingest|search|delete|stats|backup|token> [flags]`
 
 var marshal = protojson.MarshalOptions{UseProtoNames: true}
 
@@ -54,6 +55,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(rest) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if rest[0] == "token" {
+		return tokenCmd(rest[1:], stdout, stderr, getenv)
 	}
 	cfg, err := config.LoadFrom(getenv)
 	if err != nil {

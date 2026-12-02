@@ -40,6 +40,42 @@ func TestLoopbackOnly(t *testing.T) {
 	}
 }
 
+func TestNonLoopbackNeedsAuthAndTLS(t *testing.T) {
+	full := map[string]string{"MEMORY_HTTP_ADDR": "0.0.0.0:8443", "MEMORY_GRPC_ADDR": "[::]:8444",
+		"MEMORY_AUTH_FILE": "/x/tokens.json", "MEMORY_TLS_CERT": "/x/c.pem", "MEMORY_TLS_KEY": "/x/k.pem"}
+	c, err := LoadFrom(env(full))
+	if err != nil {
+		t.Fatalf("auth+TLS should allow non-loopback: %v", err)
+	}
+	if !c.TLS() || c.AuthFile != "/x/tokens.json" {
+		t.Fatalf("cfg %+v", c)
+	}
+	for _, drop := range []string{"MEMORY_AUTH_FILE", "MEMORY_TLS_CERT", "MEMORY_TLS_KEY"} {
+		m := map[string]string{}
+		for k, v := range full {
+			if k != drop {
+				m[k] = v
+			}
+		}
+		if _, err := LoadFrom(env(m)); err == nil {
+			t.Errorf("without %s: expected rejection", drop)
+		}
+	}
+	// Loopback with only one half of the TLS pair is invalid.
+	if _, err := LoadFrom(env(map[string]string{"MEMORY_TLS_CERT": "/x/c.pem"})); err == nil {
+		t.Error("cert without key accepted")
+	}
+	// Malformed addresses stay rejected even when secure.
+	bad := map[string]string{}
+	for k, v := range full {
+		bad[k] = v
+	}
+	bad["MEMORY_HTTP_ADDR"] = "0.0.0.0"
+	if _, err := LoadFrom(env(bad)); err == nil {
+		t.Error("malformed address accepted")
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	bad := []map[string]string{
 		{"MEMORY_BACKEND": "cuda"},
