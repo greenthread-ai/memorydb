@@ -1,8 +1,8 @@
 {
-  "generated_utc": "2026-12-01T09:40:51Z",
+  "generated_utc": "2026-12-02T01:33:56Z",
   "bench_run": "20261201T082448Z-a6ff59c",
   "real_run": "20261201T093552Z-a6ff59c",
-  "code_sha": "e0bf457",
+  "code_sha": "a0c074b",
   "verified_targets": [
     "verify",
     "sanitize",
@@ -121,6 +121,7 @@
   "provisional": true,
   "qualifiers": [
     "1.5 GiB of swap was already in use when the benchmark started",
+    "Benchmark ran at commit a6ff59c, but engine/service code has changed since (HEAD a0c074b); rerun `make bench`",
     "Skipped n1048576-d768-ns1: snapshot estimate 3.01 GiB (1048576 x 768 FP32 = 3.22 GB raw) exceeds the native budget 2.00 GiB; not run (re-run with a higher -budget-mib only if available memory allows)",
     "Skipped n1048576-d768-ns10: snapshot estimate 3.01 GiB (1048576 x 768 FP32 = 3.22 GB raw) exceeds the native budget 2.00 GiB; not run (re-run with a higher -budget-mib only if available memory allows)"
   ],

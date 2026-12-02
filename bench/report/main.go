@@ -218,13 +218,13 @@ func latest(pattern, kind string) string {
 			continue
 		}
 		suffix := ""
-		for _, sfx := range []string{"-real", "-agents", "-large"} {
+		for _, sfx := range []string{"-real", "-agents", "-large", "-longmem"} {
 			if strings.HasSuffix(d, sfx) {
 				suffix = sfx
 			}
 		}
 		switch kind {
-		case "real", "agents", "large":
+		case "real", "agents", "large", "longmem":
 			if suffix == "-"+kind {
 				keep = append(keep, d)
 			}
@@ -737,6 +737,9 @@ func run(resultsDir, realDir, contDir, verified, out string) error {
 	if haveC {
 		doc += renderContention(&cm, contDir)
 	}
+	if lm := latest("bench/results/*", "longmem"); lm != "" {
+		doc += renderLongmem(lm)
+	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return err
 	}
@@ -800,7 +803,7 @@ func otherMatrixRuns(resultsDir, sha string) []matrix {
 	var out []matrix
 	for _, d := range dirs {
 		if d == resultsDir || strings.HasSuffix(d, "-real") || strings.HasSuffix(d, "-agents") ||
-			strings.HasSuffix(d, "-large") {
+			strings.HasSuffix(d, "-large") || strings.HasSuffix(d, "-longmem") {
 			continue
 		}
 		var om matrix
