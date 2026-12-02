@@ -136,7 +136,6 @@ func Handler(svc *service.Service, o Options) http.Handler {
 	})
 }
 
-// scopes binds one agent to its namespaces.
 // scopes binds one agent to its namespaces. With auth on (id != nil) the
 // team and projects come from the token; with auth off the team is the
 // configured MEMORY_MCP_TEAM and any valid project name is allowed.
