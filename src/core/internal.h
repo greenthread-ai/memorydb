@@ -152,6 +152,7 @@ typedef struct mem_scratch {
 typedef struct mem_reader {
     sqlite3 *sql;
     sqlite3_stmt *hydrate;
+    sqlite3_stmt *lexical; /* BM25 candidates within a namespace (and conversation) */
 } mem_reader;
 
 /* ------------------------------------------------------------ batching */

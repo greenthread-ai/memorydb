@@ -62,7 +62,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 4u /* 4: mem_namespace_stats */
+#define MEM_ABI_VERSION 5u /* 5: lexical (FTS5/BM25) and hybrid (RRF) search modes */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -162,13 +162,29 @@ typedef struct mem_append_result {
     bool replayed;            /* identical replay of an existing event */
 } mem_append_result;
 
+typedef enum mem_search_mode {
+    MEM_SEARCH_DENSE = 0,   /* exact dot product over normalized vectors (needs query/dim) */
+    MEM_SEARCH_LEXICAL = 1, /* BM25 over each chunk's exact text, FTS5 (needs query_text) */
+    MEM_SEARCH_HYBRID = 2   /* reciprocal rank fusion (k = MEM_RRF_K) of dense and lexical
+                               top-N, N = max(MEM_HYBRID_MIN_CANDIDATES, 5 * top_k) */
+} mem_search_mode;
+
+#define MEM_RRF_K 60u
+#define MEM_HYBRID_MIN_CANDIDATES 50u
+#define MEM_MAX_QUERY_TEXT_BYTES 4096u
+
 typedef struct mem_search_request {
     size_t struct_size;       /* sizeof(mem_search_request) */
     const char *namespace_;   /* required; applied before scoring */
     const char *conversation_id; /* optional filter; NULL = all */
-    const float *query;
+    const float *query;       /* dense/hybrid: query vector (normalized by the engine) */
     uint32_t dim;
     uint32_t top_k;           /* 1..MEM_MAX_TOP_K */
+    /* ABI 5 (callers with a smaller struct_size get MEM_SEARCH_DENSE): */
+    mem_search_mode mode;
+    const char *query_text;   /* lexical/hybrid: UTF-8, <= MEM_MAX_QUERY_TEXT_BYTES. Each
+                                 whitespace-separated word is matched as a quoted FTS5
+                                 phrase and words are OR-ed (no FTS query syntax). */
 } mem_search_request;
 
 typedef struct mem_hit {
@@ -184,7 +200,13 @@ typedef struct mem_hit {
     uint32_t byte_end;
     const uint8_t *span;      /* raw source bytes [byte_start, byte_end) */
     size_t span_len;
-    float score;
+    float score;              /* dense: cosine; lexical: -bm25 (higher is better);
+                                 hybrid: reciprocal-rank-fusion score */
+    /* ABI 5: per-signal provenance (rank 0 = not in that candidate list). */
+    uint32_t dense_rank;
+    uint32_t lexical_rank;
+    float dense_score;        /* cosine, valid when dense_rank > 0 */
+    float lexical_score;      /* -bm25, valid when lexical_rank > 0 */
 } mem_hit;
 
 typedef struct mem_timings {
@@ -197,12 +219,14 @@ typedef struct mem_timings {
     uint64_t rebuild_ns;      /* dirty-index rebuild performed by this call */
     uint64_t gpu_ns;          /* device-reported GPU execution time (supplementary) */
     uint32_t batch_size;      /* searches that shared this search's submission (1 = alone) */
+    uint64_t lexical_ns;      /* FTS5/BM25 candidate query (lexical/hybrid) */
 } mem_timings;
 
 typedef struct mem_results {
     uint32_t count;
     mem_hit *hits;            /* sorted by score desc, chunk_id asc */
-    uint64_t eligible;        /* vectors scanned after filtering */
+    uint64_t eligible;        /* dense/hybrid: vectors scanned after filtering;
+                                 lexical: lexical candidates considered (<= top_k) */
     const char *backend;      /* effective backend that scored this query */
     const char *profile_id;
     mem_timings timings;

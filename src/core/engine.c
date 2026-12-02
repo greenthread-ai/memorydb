@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +97,15 @@ static mem_status select_backend(mem_db *db, const mem_open_options *opts, mem_e
     return MEM_OK;
 }
 
+/* Lexical candidates: BM25 over the FTS5 index, restricted to one namespace
+ * (and optionally one conversation) before ranking. bm25() is lower-is-
+ * better; corpus statistics (IDF) are global to the database. */
+static const char k_lexical_sql[] =
+    "SELECT f.rowid, bm25(chunks_fts) AS s FROM chunks_fts f "
+    "JOIN chunks c ON c.id = f.rowid JOIN events e ON e.pk = c.event_pk "
+    "WHERE chunks_fts MATCH ?1 AND e.namespace = ?2 AND (?3 IS NULL OR e.conversation_id = ?3) "
+    "ORDER BY s, f.rowid LIMIT ?4";
+
 static const char k_hydrate_sql[] =
     "SELECT e.pk, e.event_id, e.namespace, e.conversation_id, e.role, e.ordinal, "
     "e.created_at_ms, c.byte_start, c.byte_end, "
@@ -175,6 +185,7 @@ void mem_close(mem_db *db) {
     }
     for (uint32_t i = 0; i < db->nreaders; i++) {
         sqlite3_finalize(db->readers[i].hydrate);
+        sqlite3_finalize(db->readers[i].lexical);
         sqlite3_close_v2(db->readers[i].sql);
     }
     sqlite3_close_v2(db->sql);
@@ -243,7 +254,7 @@ static mem_status validate_event(const mem_db *db, const mem_event_input *e, uin
 }
 
 typedef struct stmts {
-    sqlite3_stmt *find, *ins_event, *ins_chunk, *ins_emb, *old_chunks;
+    sqlite3_stmt *find, *ins_event, *ins_chunk, *ins_emb, *old_chunks, *ins_fts;
 } stmts;
 
 static void stmts_free(stmts *s) {
@@ -252,6 +263,7 @@ static void stmts_free(stmts *s) {
     sqlite3_finalize(s->ins_chunk);
     sqlite3_finalize(s->ins_emb);
     sqlite3_finalize(s->old_chunks);
+    sqlite3_finalize(s->ins_fts);
 }
 
 static bool stmts_prepare(sqlite3 *sql, stmts *s) {
@@ -277,7 +289,9 @@ static bool stmts_prepare(sqlite3 *sql, stmts *s) {
                               "c.tokenizer, m.profile_id, m.vector FROM chunks c "
                               "LEFT JOIN embeddings m ON m.chunk_id = c.id "
                               "WHERE c.event_pk = ? ORDER BY c.seq",
-                              -1, &s->old_chunks, NULL) == SQLITE_OK;
+                              -1, &s->old_chunks, NULL) == SQLITE_OK &&
+           sqlite3_prepare_v2(sql, "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", -1,
+                              &s->ins_fts, NULL) == SQLITE_OK;
 }
 
 static bool blob_eq(sqlite3_stmt *st, int col, const void *p, size_t n) {
@@ -402,6 +416,16 @@ static mem_status insert_event(mem_db *db, stmts *s, const mem_event_input *e,
             first = cid;
         } else if (cid != first + c) {
             return mem_fail(err, MEM_ERR_INTERNAL, "event %u: non-contiguous chunk ids", idx);
+        }
+        /* Lexical index of the chunk's exact text, same transaction. */
+        sqlite3_stmt *ifts = s->ins_fts;
+        sqlite3_reset(ifts);
+        sqlite3_bind_int64(ifts, 1, cid);
+        sqlite3_bind_text64(ifts, 2, (const char *)e->text + ch->byte_start,
+                            ch->byte_end - ch->byte_start, SQLITE_STATIC, SQLITE_UTF8);
+        if ((rc = sqlite3_step(ifts)) != SQLITE_DONE) {
+            return mem_fail(err, mem_sqlite_status(rc), "event %u: lexical index insert failed: %s",
+                            idx, sqlite3_errmsg(db->sql));
         }
         sqlite3_stmt *im = s->ins_emb;
         sqlite3_reset(im);
@@ -640,10 +664,15 @@ static mem_status reader_acquire(mem_db *db, mem_reader **out, mem_error *err) {
         rc = sqlite3_prepare_v3(r->sql, k_hydrate_sql, -1, SQLITE_PREPARE_PERSISTENT, &r->hydrate,
                                 NULL);
     }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_prepare_v3(r->sql, k_lexical_sql, -1, SQLITE_PREPARE_PERSISTENT, &r->lexical,
+                                NULL);
+    }
     if (rc != SQLITE_OK) {
         mem_status st = mem_fail(err, MEM_ERR_IO, "read connection: %s",
                                  r->sql ? sqlite3_errmsg(r->sql) : sqlite3_errstr(rc));
         sqlite3_finalize(r->hydrate);
+        sqlite3_finalize(r->lexical);
         sqlite3_close_v2(r->sql);
         *r = (mem_reader){0};
         pthread_mutex_unlock(&db->rmu);
@@ -666,8 +695,16 @@ static void reader_release(mem_db *db, mem_reader *r) {
  * in a read transaction (one consistent WAL snapshot). Hits whose chunk was
  * deleted after the search pinned its snapshot are skipped: they were
  * deleted concurrently, and deleted data is never returned. */
+/* A final ranked hit with per-signal provenance (rank 0 = absent). */
+typedef struct mem_ranked {
+    float score;
+    int64_t chunk_id;
+    uint32_t dense_rank, lexical_rank;
+    float dense_score, lexical_score;
+} mem_ranked;
+
 static mem_status hydrate(mem_db *db, mem_reader *rd, const char *backend,
-                          const mem_topk_item *items, uint32_t n, mem_results **out,
+                          const mem_ranked *items, uint32_t n, mem_results **out,
                           mem_error *err) {
     sqlite3_stmt *st = rd->hydrate;
     if (sqlite3_exec(rd->sql, "BEGIN", NULL, NULL, NULL) != SQLITE_OK) {
@@ -735,6 +772,10 @@ static mem_status hydrate(mem_db *db, mem_reader *rd, const char *backend,
                 cursor += sl + 1;
                 h->chunk_id = items[i].chunk_id;
                 h->score = items[i].score;
+                h->dense_rank = items[i].dense_rank;
+                h->lexical_rank = items[i].lexical_rank;
+                h->dense_score = items[i].dense_score;
+                h->lexical_score = items[i].lexical_score;
                 h->event_pk = sqlite3_column_int64(st, 0);
                 h->ordinal = sqlite3_column_int64(st, 5);
                 h->created_at_ms = sqlite3_column_int64(st, 6);
@@ -1018,51 +1059,200 @@ static mem_status batched_score(mem_db *db, uint32_t slot, mem_snapshot *s, cons
  * Rows a search scores are immutable while pinned: appends only write
  * beyond the copied ranges, compaction installs a new generation, and
  * tombstones are atomic bits. */
-static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_results **out,
-                              mem_error *err) {
+/* Builds a safe FTS5 MATCH expression: every whitespace-separated word that
+ * contains a letter or digit becomes a double-quoted phrase (embedded quotes
+ * doubled), joined with OR. User text can never inject FTS5 operators,
+ * column filters or NEAR groups. Returns the number of terms (0 = none). */
+static uint32_t fts_query(const char *text, char *out, size_t cap) {
+    size_t o = 0;
+    uint32_t terms = 0;
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p != '\0' && terms < 64) {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == '\f' || *p == '\v') {
+            p++;
+        }
+        const unsigned char *w = p;
+        bool word = false;
+        while (*p != '\0' && !(*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == '\f' ||
+                               *p == '\v')) {
+            if ((*p >= '0' && *p <= '9') || ((*p | 32) >= 'a' && (*p | 32) <= 'z') || *p >= 0x80) {
+                word = true;
+            }
+            p++;
+        }
+        if (!word) {
+            continue;
+        }
+        size_t need = 6 + 2 * (size_t)(p - w); /* " OR " + quotes + doubled quotes */
+        if (o + need + 1 > cap) {
+            break;
+        }
+        if (terms > 0) {
+            memcpy(out + o, " OR ", 4);
+            o += 4;
+        }
+        out[o++] = '"';
+        for (const unsigned char *c = w; c < p; c++) {
+            if (*c == '"') {
+                out[o++] = '"';
+            }
+            out[o++] = (char)*c;
+        }
+        out[o++] = '"';
+        terms++;
+    }
+    out[o] = '\0';
+    return terms;
+}
+
+/* Lexical top-`limit` candidates for a namespace/conversation, best first. */
+static mem_status lexical_candidates(mem_reader *rd, const char *ns, const char *conv,
+                                     const char *match, uint32_t limit, mem_ranked *out,
+                                     uint32_t *n, mem_error *err) {
+    sqlite3_stmt *q = rd->lexical;
+    sqlite3_reset(q);
+    sqlite3_bind_text(q, 1, match, -1, SQLITE_STATIC);
+    sqlite3_bind_text(q, 2, ns, -1, SQLITE_STATIC);
+    if (conv != NULL) {
+        sqlite3_bind_text(q, 3, conv, -1, SQLITE_STATIC);
+    } else {
+        sqlite3_bind_null(q, 3);
+    }
+    sqlite3_bind_int64(q, 4, limit);
+    uint32_t k = 0;
+    int rc;
+    while ((rc = sqlite3_step(q)) == SQLITE_ROW && k < limit) {
+        double bm = sqlite3_column_double(q, 1);
+        out[k] = (mem_ranked){.chunk_id = sqlite3_column_int64(q, 0), .lexical_rank = k + 1,
+                              .lexical_score = (float)-bm, .score = (float)-bm};
+        k++;
+    }
+    mem_status st = MEM_OK;
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        st = mem_fail(err, MEM_ERR_IO, "lexical search: %s", sqlite3_errmsg(rd->sql));
+    }
+    sqlite3_reset(q);
+    *n = k;
+    return st;
+}
+
+static int ranked_cmp(const void *a, const void *b) {
+    const mem_ranked *x = a, *y = b;
+    if (x->score != y->score) return x->score > y->score ? -1 : 1;
+    return x->chunk_id < y->chunk_id ? -1 : (x->chunk_id > y->chunk_id);
+}
+
+static int ranked_by_id(const void *a, const void *b) {
+    const mem_ranked *x = a, *y = b;
+    return x->chunk_id < y->chunk_id ? -1 : (x->chunk_id > y->chunk_id);
+}
+
+/* Reciprocal rank fusion of two ranked lists (each best first) into out
+ * (capacity nd + nl); returns the fused count, sorted by fused score desc,
+ * chunk id asc. */
+static uint32_t rrf_fuse(const mem_ranked *dense, uint32_t nd, const mem_ranked *lex, uint32_t nl,
+                         mem_ranked *out) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < nd; i++) {
+        out[n++] = (mem_ranked){.chunk_id = dense[i].chunk_id, .dense_rank = i + 1,
+                                .dense_score = dense[i].dense_score};
+    }
+    qsort(out, n, sizeof *out, ranked_by_id);
+    uint32_t base = n;
+    for (uint32_t i = 0; i < nl; i++) {
+        mem_ranked key = {.chunk_id = lex[i].chunk_id};
+        mem_ranked *hit = bsearch(&key, out, base, sizeof *out, ranked_by_id);
+        if (hit == NULL) {
+            hit = &out[n++];
+            *hit = (mem_ranked){.chunk_id = lex[i].chunk_id};
+        }
+        hit->lexical_rank = i + 1;
+        hit->lexical_score = lex[i].lexical_score;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        double f = 0.0;
+        if (out[i].dense_rank) f += 1.0 / (MEM_RRF_K + out[i].dense_rank);
+        if (out[i].lexical_rank) f += 1.0 / (MEM_RRF_K + out[i].lexical_rank);
+        out[i].score = (float)f;
+    }
+    qsort(out, n, sizeof *out, ranked_cmp);
+    return n;
+}
+
+static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_search_mode mode,
+                              const char *qtext, mem_results **out, mem_error *err) {
     uint64_t t0 = mem_now_ns();
-    if (!db->profile.present) {
-        return mem_fail(err, MEM_ERR_INVALID, "no embedding profile configured");
-    }
-    if (req->dim != db->profile.dim) {
-        return mem_fail(err, MEM_ERR_INVALID, "query dim %u does not match profile dim %u",
-                        req->dim, db->profile.dim);
-    }
+    const bool want_dense = mode != MEM_SEARCH_LEXICAL;
+    const bool want_lex = mode != MEM_SEARCH_DENSE;
     float q[MEM_MAX_DIM];
-    if (!mem_normalize(req->query, req->dim, q)) {
-        return mem_fail(err, MEM_ERR_INVALID, "query vector has NaN/Inf or zero norm");
+    if (want_dense) {
+        if (!db->profile.present) {
+            return mem_fail(err, MEM_ERR_INVALID, "no embedding profile configured");
+        }
+        if (req->dim != db->profile.dim) {
+            return mem_fail(err, MEM_ERR_INVALID, "query dim %u does not match profile dim %u",
+                            req->dim, db->profile.dim);
+        }
+        if (!mem_normalize(req->query, req->dim, q)) {
+            return mem_fail(err, MEM_ERR_INVALID, "query vector has NaN/Inf or zero norm");
+        }
     }
+    char match[2 * MEM_MAX_QUERY_TEXT_BYTES + 512];
+    if (want_lex && fts_query(qtext, match, sizeof match) == 0) {
+        return mem_fail(err, MEM_ERR_INVALID, "query_text has no searchable words");
+    }
+    /* Candidate depth: top_k alone for single-signal modes, N for fusion. */
+    const uint32_t cand = mode == MEM_SEARCH_HYBRID
+                              ? (req->top_k * 5 > MEM_HYBRID_MIN_CANDIDATES ? req->top_k * 5
+                                                                             : MEM_HYBRID_MIN_CANDIDATES)
+                              : req->top_k;
+    mem_topk_item *items = calloc(cand, sizeof *items);
+    mem_ranked *dense = calloc(cand, sizeof *dense);
+    mem_ranked *lex = calloc(cand, sizeof *lex);
+    mem_ranked *fused = calloc(2 * (size_t)cand, sizeof *fused);
+    if (items == NULL || dense == NULL || lex == NULL || fused == NULL) {
+        free(items);
+        free(dense);
+        free(lex);
+        free(fused);
+        return mem_fail(err, MEM_ERR_RESOURCE, "out of memory for search candidates");
+    }
+
     mem_timings tm = {0};
     mem_row_range ranges[1 + MEM_DELTA_MAX_RUNS];
     uint64_t scan = 0, live = 0;
-    uint32_t nranges = 0;
+    uint32_t nranges = 0, n = 0, nlex = 0;
     mem_snapshot *s = NULL;
-
-    pthread_mutex_lock(&db->mu);
-    if (db->dirty) {
-        uint64_t r0 = mem_now_ns();
-        mem_status st = mem_snapshot_rebuild(db, err);
-        if (st != MEM_OK) {
-            pthread_mutex_unlock(&db->mu);
-            return st == MEM_ERR_RESOURCE ? st : MEM_ERR_UNAVAILABLE;
-        }
-        tm.rebuild_ns = mem_now_ns() - r0;
-    }
-    s = db->snap;
-    nranges = mem_snapshot_ranges(s, req->namespace_, req->conversation_id, ranges, &scan);
-    s->refs++;
-    pthread_mutex_unlock(&db->mu);
-
-    uint32_t slot = (db->nslots > 1 && scan < db->auto_gpu_min_rows) ? 1 : 0;
-    const struct mem_backend_slot *b = &db->slots[slot];
-    mem_topk_item items[MEM_MAX_TOP_K];
-    uint32_t n = 0;
     mem_status st = MEM_OK;
     bool dispatched = false, gpu = false;
-    if (scan > 0) {
+    uint32_t slot = 0;
+
+    if (want_dense) {
+        pthread_mutex_lock(&db->mu);
+        if (db->dirty) {
+            uint64_t r0 = mem_now_ns();
+            st = mem_snapshot_rebuild(db, err);
+            if (st != MEM_OK) {
+                pthread_mutex_unlock(&db->mu);
+                free(items);
+                free(dense);
+                free(lex);
+                free(fused);
+                return st == MEM_ERR_RESOURCE ? st : MEM_ERR_UNAVAILABLE;
+            }
+            tm.rebuild_ns = mem_now_ns() - r0;
+        }
+        s = db->snap;
+        nranges = mem_snapshot_ranges(s, req->namespace_, req->conversation_id, ranges, &scan);
+        s->refs++;
+        pthread_mutex_unlock(&db->mu);
+        slot = (db->nslots > 1 && scan < db->auto_gpu_min_rows) ? 1 : 0;
+    }
+    const struct mem_backend_slot *b = &db->slots[slot];
+    if (want_dense && scan > 0) {
         uint64_t s0 = mem_now_ns();
         mem_batch_member me;
-        st = batched_score(db, slot, s, q, ranges, nranges, req->top_k, items, &n, &live, &me);
+        st = batched_score(db, slot, s, q, ranges, nranges, cand, items, &n, &live, &me);
         dispatched = true;
         if (st != MEM_OK) {
             mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, me.msg);
@@ -1074,21 +1264,53 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_res
             tm.dispatch_ns = me.bt.dispatch_ns;
             tm.sync_ns = me.bt.sync_ns;
             tm.batch_size = me.batch_size;
+            for (uint32_t i = 0; i < n; i++) {
+                dense[i] = (mem_ranked){.chunk_id = items[i].chunk_id, .score = items[i].score,
+                                        .dense_rank = i + 1, .dense_score = items[i].score};
+            }
         }
+    }
+    mem_reader *rd = NULL;
+    if (st == MEM_OK) {
+        st = reader_acquire(db, &rd, err);
+    }
+    if (st == MEM_OK && want_lex) {
+        uint64_t l0 = mem_now_ns();
+        st = lexical_candidates(rd, req->namespace_, req->conversation_id, match, cand, lex, &nlex,
+                                err);
+        tm.lexical_ns = mem_now_ns() - l0;
+    }
+    const mem_ranked *final = dense;
+    uint32_t nfinal = n;
+    if (mode == MEM_SEARCH_LEXICAL) {
+        final = lex;
+        nfinal = nlex;
+        live = nlex;
+    } else if (mode == MEM_SEARCH_HYBRID) {
+        final = fused;
+        nfinal = rrf_fuse(dense, n, lex, nlex, fused);
+    }
+    if (nfinal > req->top_k) {
+        nfinal = req->top_k;
     }
     if (st == MEM_OK) {
         uint64_t h0 = mem_now_ns();
-        mem_reader *rd = NULL;
-        st = reader_acquire(db, &rd, err);
-        if (st == MEM_OK) {
-            st = hydrate(db, rd, b->caps.name, items, n, out, err);
-            reader_release(db, rd);
-        }
+        const char *label = mode == MEM_SEARCH_LEXICAL ? "lexical" : b->caps.name;
+        st = hydrate(db, rd, label, final, nfinal, out, err);
         tm.hydrate_ns = mem_now_ns() - h0;
     }
+    if (rd != NULL) {
+        reader_release(db, rd);
+    }
+    free(items);
+    free(dense);
+    free(lex);
+    free(fused);
 
     pthread_mutex_lock(&db->mu);
-    mem_snapshot_unpin(db, s);
+    if (s != NULL) {
+        mem_snapshot_unpin(db, s);
+    }
     if (dispatched) {
         db->dispatches++;
         if (gpu) {
@@ -1116,7 +1338,7 @@ mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **o
         *out = NULL;
     }
     if (db == NULL || req == NULL || out == NULL ||
-        req->struct_size < sizeof(mem_search_request)) {
+        req->struct_size < offsetof(mem_search_request, mode)) { /* ABI 4 minimum */
         return mem_fail(err, MEM_ERR_INVALID, "db, req (with struct_size) and out are required");
     }
     if (!mem_id_valid(req->namespace_, MEM_MAX_ID_BYTES)) {
@@ -1128,10 +1350,27 @@ mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **o
     if (req->top_k < 1 || req->top_k > MEM_MAX_TOP_K) {
         return mem_fail(err, MEM_ERR_INVALID, "top_k must be in 1..%u", MEM_MAX_TOP_K);
     }
-    if (req->query == NULL || req->dim == 0 || req->dim > MEM_MAX_DIM) {
-        return mem_fail(err, MEM_ERR_INVALID, "query vector and dim are required");
+    /* ABI < 5 callers (smaller struct) get dense search. */
+    const bool v5 = req->struct_size >= offsetof(mem_search_request, query_text) + sizeof(char *);
+    const mem_search_mode mode = v5 ? req->mode : MEM_SEARCH_DENSE;
+    const char *qtext = v5 ? req->query_text : NULL;
+    if (mode != MEM_SEARCH_DENSE && mode != MEM_SEARCH_LEXICAL && mode != MEM_SEARCH_HYBRID) {
+        return mem_fail(err, MEM_ERR_INVALID, "unknown search mode %d", (int)mode);
     }
-    return search_impl(db, req, out, err);
+    if (mode != MEM_SEARCH_LEXICAL && (req->query == NULL || req->dim == 0 || req->dim > MEM_MAX_DIM)) {
+        return mem_fail(err, MEM_ERR_INVALID, "query vector and dim are required for dense/hybrid");
+    }
+    if (mode != MEM_SEARCH_DENSE) {
+        if (qtext == NULL || qtext[0] == '\0') {
+            return mem_fail(err, MEM_ERR_INVALID, "query_text is required for lexical/hybrid");
+        }
+        size_t ql = strnlen(qtext, MEM_MAX_QUERY_TEXT_BYTES + 1);
+        if (ql > MEM_MAX_QUERY_TEXT_BYTES || !mem_utf8_valid((const uint8_t *)qtext, ql)) {
+            return mem_fail(err, MEM_ERR_INVALID, "query_text must be valid UTF-8 of at most %u bytes",
+                            MEM_MAX_QUERY_TEXT_BYTES);
+        }
+    }
+    return search_impl(db, req, mode, qtext, out, err);
 }
 
 void mem_free_results(mem_results *results) { free(results); }
@@ -1192,6 +1431,7 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
     }
     static const char *const dels[] = {
         "DELETE FROM embeddings WHERE chunk_id IN (SELECT id FROM chunks WHERE event_pk = ?)",
+        "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE event_pk = ?)",
         "DELETE FROM chunks WHERE event_pk = ?",
         "DELETE FROM events WHERE pk = ?",
     };

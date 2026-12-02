@@ -51,6 +51,16 @@ static const char *const k_migrations[] = {
     "  dim INTEGER NOT NULL,"
     "  vector BLOB NOT NULL"
     ") STRICT;",
+    /* 2: lexical index over each chunk's exact text (BM25). Contentless:
+     * the text stays only in events.text; rowid = chunks.id. Backfilled from
+     * the stored byte spans (chunk offsets are on UTF-8 boundaries). */
+    "CREATE VIRTUAL TABLE chunks_fts USING fts5("
+    "  text, content='', contentless_delete=1,"
+    "  tokenize='unicode61 remove_diacritics 2'"
+    ");"
+    "INSERT INTO chunks_fts (rowid, text) "
+    "SELECT c.id, CAST(substr(e.text, c.byte_start + 1, c.byte_end - c.byte_start) AS TEXT) "
+    "FROM chunks c JOIN events e ON e.pk = c.event_pk;",
 };
 
 #define MIGRATION_COUNT ((int)(sizeof k_migrations / sizeof k_migrations[0]))

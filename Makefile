@@ -74,13 +74,19 @@ $(eval $(call VARIANT,test))
 $(eval $(call VARIANT,sanitize))
 $(eval $(call VARIANT,tsan))
 
-TESTS := test_core test_parity test_delta test_concurrency
+TESTS := test_core test_parity test_delta test_concurrency test_lexical
 
 .SECONDARY:
 
 .PHONY: all build test test-metal sanitize tsan doctor clean go-build go-test smoke proto tools bench-real bench bench-large bench-quick bench-contention verify verify-ci report sdk-test demo-agents bench-agents demo-mcp
 
 GO      ?= go
+# Go's build cache does not track C headers outside a package directory, so a
+# change to include/memory.h would leave the cgo binding compiled against the
+# old struct layouts. CGO_CFLAGS is part of the cache key: hashing the header
+# into it forces a recompile whenever the ABI changes.
+MEM_HEADER_HASH := $(shell shasum -a 256 include/memory.h | cut -c1-16)
+export CGO_CFLAGS := -O2 -g -DMEM_HEADER_HASH=$(MEM_HEADER_HASH)
 GOPKG   := github.com/nickglynn/memorydb
 TOOLS   := $(CURDIR)/tools/bin
 # Pinned code-generation tools (installed into tools/bin by `make tools`).
@@ -212,6 +218,7 @@ test: $(addprefix build/test/,$(TESTS)) go-test smoke
 	./build/test/test_parity
 	./build/test/test_delta
 	./build/test/test_concurrency
+	./build/test/test_lexical
 
 # Real binaries: HTTP round trip, SIGTERM drain, CLI lock, loopback enforcement.
 smoke: go-build
@@ -236,6 +243,8 @@ sanitize: $(addprefix build/sanitize/,$(TESTS))
 	  ./build/sanitize/test_delta
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
 	  MEM_TEST_BACKENDS=cpu,cpu-ref ./build/sanitize/test_concurrency
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
+	  ./build/sanitize/test_lexical
 ifeq ($(METAL),1)
 	$(MAKE) build/sanitize/test_metal
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
