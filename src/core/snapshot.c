@@ -634,7 +634,7 @@ mem_status mem_snapshot_append(mem_db *db, const mem_event_input *events, uint32
     uint32_t runs = 0;
     const mem_event_input *prev = NULL;
     for (uint32_t i = 0; i < count; i++) {
-        if (res[i].replayed || events[i].chunk_count == 0) {
+        if (res[i].replayed || res[i].duplicate || events[i].chunk_count == 0) {
             continue;
         }
         rows += events[i].chunk_count;
@@ -659,7 +659,7 @@ mem_status mem_snapshot_append(mem_db *db, const mem_event_input *events, uint32
     const uint32_t dim = s->dim;
     for (uint32_t i = 0; i < count; i++) {
         const mem_event_input *e = &events[i];
-        if (res[i].replayed || e->chunk_count == 0) {
+        if (res[i].replayed || res[i].duplicate || e->chunk_count == 0) {
             continue;
         }
         uint64_t at = s->rows + s->delta_rows;

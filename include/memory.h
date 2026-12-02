@@ -62,7 +62,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 7u /* 7: mem_conversation_window */
+#define MEM_ABI_VERSION 8u /* 8: expiry, writer quotas, dedupe (mem_append_ex) */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -159,6 +159,9 @@ typedef struct mem_event_input {
      * earlier in the same batch) and differ from this event. NULL/0 = none. */
     const char *const *supersedes;
     uint32_t supersedes_count;    /* <= MEM_MAX_SUPERSEDES */
+    /* ABI 8: absolute expiry (UTC ms, > 0); 0 = never. Expired events are
+     * removed by mem_delete_expired (the normal delete path). */
+    int64_t expires_at_ms;
 } mem_event_input;
 
 #define MEM_MAX_SUPERSEDES 64u
@@ -168,6 +171,11 @@ typedef struct mem_append_result {
     int64_t first_chunk_id;   /* chunk IDs are first..first+chunk_count-1 */
     uint32_t chunk_count;
     bool replayed;            /* identical replay of an existing event */
+    /* ABI 8: with mem_append_options.dedupe, the event was not stored because
+     * a live event with the same namespace, role and exact text exists;
+     * event_pk/first_chunk_id/chunk_count describe that event. */
+    bool duplicate;
+    char duplicate_of[MEM_MAX_ID_BYTES + 1]; /* its event_id */
 } mem_append_result;
 
 typedef enum mem_search_mode {
@@ -289,6 +297,37 @@ void mem_close(mem_db *db);
  * MEM_ERR_UNAVAILABLE is returned — an identical replay then succeeds. */
 mem_status mem_append(mem_db *db, const mem_event_input *events, uint32_t count,
                       mem_append_result *out, mem_error *err);
+
+/* ABI 8: append options. Quotas are checked inside the append transaction
+ * against the writer's stored state, so concurrent appends cannot overshoot;
+ * an over-quota batch fails with MEM_ERR_RESOURCE and stores nothing. */
+typedef struct mem_append_options {
+    size_t struct_size;       /* sizeof(mem_append_options) */
+    const char *writer;       /* identity recorded on new events; NULL = none */
+    int64_t now_ms;           /* UTC ms for the quota day and dedupe expiry; 0 = wall clock */
+    uint64_t max_events;      /* writer's stored events after the batch; 0 = unlimited */
+    uint64_t max_bytes_per_day; /* writer's text bytes in now's UTC day; 0 = unlimited */
+    /* Skip storing a new event whose namespace, role and exact text equal a
+     * stored event that is neither superseded nor expired. An event whose
+     * event_id already exists takes the replay path as usual; events with
+     * supersedes are never deduplicated. */
+    bool dedupe;
+} mem_append_options;
+
+/* mem_append with options (NULL opts = mem_append). Quotas need a writer. */
+mem_status mem_append_ex(mem_db *db, const mem_event_input *events, uint32_t count,
+                         const mem_append_options *opts, mem_append_result *out,
+                         mem_error *err);
+
+/* Deletes every event with expires_at_ms <= now_ms (0 = wall clock) through
+ * the normal delete path, at most max events (0 = all). Reports how many were
+ * deleted and the earliest remaining expiry (0 = none). */
+mem_status mem_delete_expired(mem_db *db, int64_t now_ms, uint32_t max, uint64_t *deleted,
+                              int64_t *next_expiry_ms, mem_error *err);
+
+/* A writer's stored events and text bytes written in now_ms's UTC day. */
+mem_status mem_writer_usage(mem_db *db, const char *writer, int64_t now_ms,
+                            uint64_t *events, uint64_t *bytes_today, mem_error *err);
 
 mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **out,
                       mem_error *err);

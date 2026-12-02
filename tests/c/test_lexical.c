@@ -443,7 +443,7 @@ static void test_migration(const char *src) {
         fprintf(stderr, "  migrate open: %s\n", err.message);
         return;
     }
-    CHECK(scalar(path, "PRAGMA user_version") == 3);
+    CHECK(scalar(path, "PRAGMA user_version") == 4);
     CHECK(scalar(path, "SELECT count(*) FROM pragma_table_info('events') WHERE name = 'superseded_by'") == 1);
     CHECK(fts_count(path, NULL) == scalar(path, "SELECT count(*) FROM chunks"));
     CHECK(fts_count(path, NULL) == 2 * EVENTS);

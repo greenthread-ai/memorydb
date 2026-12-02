@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "internal.h"
@@ -222,6 +223,8 @@ static mem_status validate_event(const mem_db *db, const mem_event_input *e, uin
                         "event %u: profile_id does not match the database profile", idx);
     if (e->created_at_ms < 0)
         return mem_fail(err, MEM_ERR_INVALID, "event %u: created_at_ms must be >= 0", idx);
+    if (e->expires_at_ms < 0)
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: expires_at_ms must be >= 0", idx);
     if (e->text_len > MEM_MAX_TEXT_BYTES || (e->text == NULL && e->text_len != 0))
         return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid text length", idx);
     if (e->text_len > 0 && !mem_utf8_valid(e->text, e->text_len))
@@ -284,8 +287,8 @@ static bool stmts_prepare(sqlite3 *sql, stmts *s) {
                               -1, &s->find, NULL) == SQLITE_OK &&
            sqlite3_prepare_v2(sql,
                               "INSERT INTO events (namespace, event_id, conversation_id, "
-                              "ordinal, role, text, created_at_ms, metadata) "
-                              "VALUES (?,?,?,?,?,?,?,?)",
+                              "ordinal, role, text, created_at_ms, metadata, expires_at_ms, writer) "
+                              "VALUES (?,?,?,?,?,?,?,?,?,?)",
                               -1, &s->ins_event, NULL) == SQLITE_OK &&
            sqlite3_prepare_v2(sql,
                               "INSERT INTO chunks (event_pk, seq, byte_start, byte_end, "
@@ -385,7 +388,7 @@ static mem_status compare_existing(stmts *s, const mem_event_input *e, const uin
 
 static mem_status insert_event(mem_db *db, stmts *s, const mem_event_input *e,
                                const uint8_t *vecs, size_t vec_bytes, mem_append_result *res,
-                               mem_error *err, uint32_t idx) {
+                               mem_error *err, uint32_t idx, const char *writer) {
     sqlite3_stmt *ie = s->ins_event;
     sqlite3_reset(ie);
     sqlite3_bind_text(ie, 1, e->namespace_, -1, SQLITE_STATIC);
@@ -400,6 +403,16 @@ static mem_status insert_event(mem_db *db, stmts *s, const mem_event_input *e,
         sqlite3_bind_blob64(ie, 8, e->metadata, e->metadata_len, SQLITE_STATIC);
     } else {
         sqlite3_bind_null(ie, 8);
+    }
+    if (e->expires_at_ms > 0) {
+        sqlite3_bind_int64(ie, 9, e->expires_at_ms);
+    } else {
+        sqlite3_bind_null(ie, 9);
+    }
+    if (writer != NULL) {
+        sqlite3_bind_text(ie, 10, writer, -1, SQLITE_STATIC);
+    } else {
+        sqlite3_bind_null(ie, 10);
     }
     int rc = sqlite3_step(ie);
     if (rc != SQLITE_DONE) {
@@ -600,8 +613,163 @@ static mem_status sup_apply(mem_db *db, const char *ns, const sup_list *l, bool 
     return st;
 }
 
+/* ------------------------------------------------- hygiene (ABI 8) */
+
+#define MS_PER_DAY 86400000LL
+
+static int64_t wall_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int64_t day_of(int64_t now_ms) {
+    return now_ms / MS_PER_DAY;
+}
+
+/* Statements and running totals for dedupe and quota checks in one append. */
+typedef struct hygiene {
+    sqlite3_stmt *dup, *usage_upsert, *usage_prune;
+    int64_t now_ms;
+    uint64_t events, bytes_today; /* writer's totals including this batch so far */
+    uint64_t added_bytes;
+} hygiene;
+
+static void hygiene_free(hygiene *h) {
+    sqlite3_finalize(h->dup);
+    sqlite3_finalize(h->usage_upsert);
+    sqlite3_finalize(h->usage_prune);
+}
+
+static mem_status writer_totals(sqlite3 *sql, const char *writer, int64_t now_ms,
+                                uint64_t *events, uint64_t *bytes, mem_error *err) {
+    sqlite3_stmt *a = NULL, *b = NULL;
+    mem_status st = MEM_OK;
+    if (sqlite3_prepare_v2(sql, "SELECT count(*) FROM events WHERE writer = ?", -1, &a, NULL) !=
+            SQLITE_OK ||
+        sqlite3_prepare_v2(sql,
+                           "SELECT coalesce(sum(bytes), 0) FROM writer_usage "
+                           "WHERE writer = ? AND day = ?",
+                           -1, &b, NULL) != SQLITE_OK) {
+        st = mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(sql));
+    } else {
+        sqlite3_bind_text(a, 1, writer, -1, SQLITE_STATIC);
+        sqlite3_bind_text(b, 1, writer, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(b, 2, day_of(now_ms));
+        if (sqlite3_step(a) != SQLITE_ROW || sqlite3_step(b) != SQLITE_ROW) {
+            st = mem_fail(err, MEM_ERR_IO, "writer usage: %s", sqlite3_errmsg(sql));
+        } else {
+            *events = (uint64_t)sqlite3_column_int64(a, 0);
+            *bytes = (uint64_t)sqlite3_column_int64(b, 0);
+        }
+    }
+    sqlite3_finalize(a);
+    sqlite3_finalize(b);
+    return st;
+}
+
+/* Inside the append transaction: prepares statements and reads the writer's
+ * current totals. */
+static mem_status hygiene_begin(mem_db *db, const mem_append_options *o, hygiene *h,
+                                mem_error *err) {
+    h->now_ms = o->now_ms > 0 ? o->now_ms : wall_ms();
+    if (o->dedupe &&
+        sqlite3_prepare_v2(db->sql,
+                           "SELECT e.pk, e.event_id, "
+                           "  (SELECT min(id) FROM chunks WHERE event_pk = e.pk), "
+                           "  (SELECT count(*) FROM chunks WHERE event_pk = e.pk) "
+                           "FROM events e WHERE e.namespace = ? AND e.role = ? "
+                           "AND length(e.text) = ? AND e.text = ? AND e.superseded_by IS NULL "
+                           "AND (e.expires_at_ms IS NULL OR e.expires_at_ms > ?) "
+                           "ORDER BY e.pk LIMIT 1",
+                           -1, &h->dup, NULL) != SQLITE_OK) {
+        return mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(db->sql));
+    }
+    if (o->writer == NULL) {
+        return MEM_OK;
+    }
+    if (sqlite3_prepare_v2(db->sql,
+                           "INSERT INTO writer_usage (writer, day, bytes) VALUES (?, ?, ?) "
+                           "ON CONFLICT (writer, day) DO UPDATE SET bytes = bytes + excluded.bytes",
+                           -1, &h->usage_upsert, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db->sql, "DELETE FROM writer_usage WHERE writer = ? AND day < ?", -1,
+                           &h->usage_prune, NULL) != SQLITE_OK) {
+        return mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(db->sql));
+    }
+    return writer_totals(db->sql, o->writer, h->now_ms, &h->events, &h->bytes_today, err);
+}
+
+/* Looks for a stored live event equal to e; fills res if found. */
+static mem_status find_duplicate(mem_db *db, hygiene *h, const mem_event_input *e,
+                                 mem_append_result *res, uint32_t idx, mem_error *err) {
+    sqlite3_stmt *q = h->dup;
+    sqlite3_reset(q);
+    sqlite3_bind_text(q, 1, e->namespace_, -1, SQLITE_STATIC);
+    sqlite3_bind_text(q, 2, e->role, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(q, 3, (int64_t)e->text_len);
+    sqlite3_bind_blob64(q, 4, e->text_len ? (const void *)e->text : "", e->text_len,
+                        SQLITE_STATIC);
+    sqlite3_bind_int64(q, 5, h->now_ms);
+    int rc = sqlite3_step(q);
+    mem_status st = MEM_OK;
+    if (rc == SQLITE_ROW) {
+        *res = (mem_append_result){.event_pk = sqlite3_column_int64(q, 0),
+                                   .first_chunk_id = sqlite3_column_int64(q, 2),
+                                   .chunk_count = (uint32_t)sqlite3_column_int64(q, 3),
+                                   .duplicate = true};
+        snprintf(res->duplicate_of, sizeof res->duplicate_of, "%s",
+                 (const char *)sqlite3_column_text(q, 1));
+    } else if (rc != SQLITE_DONE) {
+        st = mem_fail(err, mem_sqlite_status(rc), "event %u: duplicate lookup: %s", idx,
+                      sqlite3_errmsg(db->sql));
+    }
+    sqlite3_reset(q);
+    return st;
+}
+
+/* Admits one new event against the writer's quotas. */
+static mem_status quota_admit(const mem_append_options *o, hygiene *h, const mem_event_input *e,
+                              uint32_t idx, mem_error *err) {
+    if (o->max_events > 0 && h->events + 1 > o->max_events) {
+        return mem_fail(err, MEM_ERR_RESOURCE,
+                        "event %u: quota exceeded: writer has %llu of max %llu stored events", idx,
+                        (unsigned long long)h->events, (unsigned long long)o->max_events);
+    }
+    if (o->max_bytes_per_day > 0 && h->bytes_today + e->text_len > o->max_bytes_per_day) {
+        return mem_fail(err, MEM_ERR_RESOURCE,
+                        "event %u: quota exceeded: %llu + %zu text bytes today exceeds max %llu",
+                        idx, (unsigned long long)h->bytes_today, e->text_len,
+                        (unsigned long long)o->max_bytes_per_day);
+    }
+    h->events++;
+    h->bytes_today += e->text_len;
+    h->added_bytes += e->text_len;
+    return MEM_OK;
+}
+
+static mem_status hygiene_commit_usage(mem_db *db, const mem_append_options *o, hygiene *h,
+                                       mem_error *err) {
+    if (o->writer == NULL || h->added_bytes == 0) {
+        return MEM_OK;
+    }
+    sqlite3_bind_text(h->usage_upsert, 1, o->writer, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(h->usage_upsert, 2, day_of(h->now_ms));
+    sqlite3_bind_int64(h->usage_upsert, 3, (int64_t)h->added_bytes);
+    sqlite3_bind_text(h->usage_prune, 1, o->writer, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(h->usage_prune, 2, day_of(h->now_ms));
+    int rc = sqlite3_step(h->usage_upsert);
+    if (rc == SQLITE_DONE) {
+        rc = sqlite3_step(h->usage_prune);
+    }
+    if (rc != SQLITE_DONE) {
+        return mem_fail(err, mem_sqlite_status(rc), "writer usage: %s", sqlite3_errmsg(db->sql));
+    }
+    return MEM_OK;
+}
+
 static mem_status append_locked(mem_db *db, const mem_event_input *events, uint32_t count,
-                                mem_append_result *out, mem_error *err) {
+                                const mem_append_options *o, mem_append_result *out,
+                                mem_error *err) {
     if (!db->profile.present) {
         return mem_fail(err, MEM_ERR_INVALID, "no embedding profile configured");
     }
@@ -643,6 +811,7 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
         }
     }
     stmts s = {0};
+    hygiene h = {0};
     bool in_tx = false;
     uint64_t new_rows = 0, new_groups = 0, new_strings = 0;
     bool any_sup = false;
@@ -659,6 +828,9 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
         goto done;
     }
     in_tx = true;
+    if ((st = hygiene_begin(db, o, &h, err)) != MEM_OK) {
+        goto done;
+    }
     for (uint32_t i = 0; i < count; i++) {
         const mem_event_input *e = &events[i];
         for (uint32_t c = 0; c < e->chunk_count; c++) {
@@ -678,10 +850,20 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
                 mem_set_err(err, "event %u: replay comparison failed", i);
             }
         } else if (rc == SQLITE_DONE) {
-            st = insert_event(db, &s, e, le, vec_bytes, &out[i], err, i);
-            new_rows += e->chunk_count;
-            new_groups += e->chunk_count ? 1 : 0;
-            new_strings += strlen(e->namespace_) + strlen(e->conversation_id) + 2;
+            sqlite3_reset(s.find);
+            out[i] = (mem_append_result){0};
+            if (o->dedupe && e->supersedes_count == 0) {
+                st = find_duplicate(db, &h, e, &out[i], i, err);
+            }
+            if (st == MEM_OK && !out[i].duplicate) {
+                st = quota_admit(o, &h, e, i, err);
+            }
+            if (st == MEM_OK && !out[i].duplicate) {
+                st = insert_event(db, &s, e, le, vec_bytes, &out[i], err, i, o->writer);
+                new_rows += e->chunk_count;
+                new_groups += e->chunk_count ? 1 : 0;
+                new_strings += strlen(e->namespace_) + strlen(e->conversation_id) + 2;
+            }
         } else {
             st = mem_fail(err, mem_sqlite_status(rc), "lookup: %s", sqlite3_errmsg(db->sql));
         }
@@ -721,6 +903,9 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
         }
     }
 
+    if ((st = hygiene_commit_usage(db, o, &h, err)) != MEM_OK) {
+        goto done;
+    }
     if (HOOK(db, MEM_DEBUG_CRASH_BEFORE_COMMIT)) {
         _exit(77);
     }
@@ -768,6 +953,7 @@ done:
         sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
     }
     stmts_free(&s);
+    hygiene_free(&h);
     mem_tfree(&db->alloc, norm, vec_bytes);
     mem_tfree(&db->alloc, le, scratch_bytes);
     return st;
@@ -775,11 +961,33 @@ done:
 
 mem_status mem_append(mem_db *db, const mem_event_input *events, uint32_t count,
                       mem_append_result *out, mem_error *err) {
+    return mem_append_ex(db, events, count, NULL, out, err);
+}
+
+mem_status mem_append_ex(mem_db *db, const mem_event_input *events, uint32_t count,
+                         const mem_append_options *opts, mem_append_result *out,
+                         mem_error *err) {
     if (db == NULL || events == NULL || out == NULL || count == 0) {
         return mem_fail(err, MEM_ERR_INVALID, "db, events and out are required; count >= 1");
     }
+    mem_append_options o = {.struct_size = sizeof o};
+    if (opts != NULL) {
+        if (opts->struct_size < sizeof o) {
+            return mem_fail(err, MEM_ERR_INVALID, "append options: struct_size too small");
+        }
+        o = *opts;
+    }
+    if (o.writer != NULL && !mem_id_valid(o.writer, MEM_MAX_ID_BYTES)) {
+        return mem_fail(err, MEM_ERR_INVALID, "append options: invalid writer");
+    }
+    if (o.writer == NULL && (o.max_events > 0 || o.max_bytes_per_day > 0)) {
+        return mem_fail(err, MEM_ERR_INVALID, "append options: quotas need a writer");
+    }
+    if (o.now_ms < 0) {
+        return mem_fail(err, MEM_ERR_INVALID, "append options: now_ms must be >= 0");
+    }
     pthread_mutex_lock(&db->mu);
-    mem_status st = append_locked(db, events, count, out, err);
+    mem_status st = append_locked(db, events, count, &o, out, err);
     pthread_mutex_unlock(&db->mu);
     return st;
 }
@@ -1842,6 +2050,82 @@ mem_status mem_delete(mem_db *db, const char *namespace_, const char *event_id,
     }
     pthread_mutex_lock(&db->mu);
     mem_status st = delete_locked(db, namespace_, event_id, err);
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
+static int64_t count_rows(mem_db *db, const char *sql);
+
+/* Next expired event (namespace, event_id) at or before now, or 0 rows. */
+static mem_status next_expired(sqlite3 *sql, int64_t now_ms, char *ns, char *id, bool *found,
+                               mem_error *err) {
+    sqlite3_stmt *q = NULL;
+    *found = false;
+    if (sqlite3_prepare_v2(sql,
+                           "SELECT namespace, event_id FROM events WHERE expires_at_ms IS NOT NULL "
+                           "AND expires_at_ms <= ? ORDER BY expires_at_ms, pk LIMIT 1",
+                           -1, &q, NULL) != SQLITE_OK) {
+        return mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(sql));
+    }
+    sqlite3_bind_int64(q, 1, now_ms);
+    int rc = sqlite3_step(q);
+    mem_status st = MEM_OK;
+    if (rc == SQLITE_ROW) {
+        snprintf(ns, MEM_MAX_ID_BYTES + 1, "%s", (const char *)sqlite3_column_text(q, 0));
+        snprintf(id, MEM_MAX_ID_BYTES + 1, "%s", (const char *)sqlite3_column_text(q, 1));
+        *found = true;
+    } else if (rc != SQLITE_DONE) {
+        st = mem_fail(err, mem_sqlite_status(rc), "expiry scan: %s", sqlite3_errmsg(sql));
+    }
+    sqlite3_finalize(q);
+    return st;
+}
+
+mem_status mem_delete_expired(mem_db *db, int64_t now_ms, uint32_t max, uint64_t *deleted,
+                              int64_t *next_expiry_ms, mem_error *err) {
+    if (db == NULL || deleted == NULL || next_expiry_ms == NULL || now_ms < 0) {
+        return mem_fail(err, MEM_ERR_INVALID, "db and outputs are required; now_ms >= 0");
+    }
+    if (now_ms == 0) {
+        now_ms = wall_ms();
+    }
+    *deleted = 0;
+    *next_expiry_ms = 0;
+    char ns[MEM_MAX_ID_BYTES + 1], id[MEM_MAX_ID_BYTES + 1];
+    mem_status st = MEM_OK;
+    pthread_mutex_lock(&db->mu);
+    while (max == 0 || *deleted < max) {
+        bool found = false;
+        if ((st = next_expired(db->sql, now_ms, ns, id, &found, err)) != MEM_OK || !found) {
+            break;
+        }
+        if ((st = delete_locked(db, ns, id, err)) != MEM_OK) {
+            break;
+        }
+        (*deleted)++;
+    }
+    if (st == MEM_OK) {
+        int64_t next = count_rows(db, "SELECT coalesce(min(expires_at_ms), 0) FROM events "
+                                      "WHERE expires_at_ms IS NOT NULL");
+        if (next < 0) {
+            st = mem_fail(err, MEM_ERR_IO, "expiry scan: %s", sqlite3_errmsg(db->sql));
+        } else {
+            *next_expiry_ms = next;
+        }
+    }
+    pthread_mutex_unlock(&db->mu);
+    return st;
+}
+
+mem_status mem_writer_usage(mem_db *db, const char *writer, int64_t now_ms, uint64_t *events,
+                            uint64_t *bytes_today, mem_error *err) {
+    if (db == NULL || events == NULL || bytes_today == NULL ||
+        !mem_id_valid(writer, MEM_MAX_ID_BYTES) || now_ms < 0) {
+        return mem_fail(err, MEM_ERR_INVALID, "db, writer and outputs are required; now_ms >= 0");
+    }
+    pthread_mutex_lock(&db->mu);
+    mem_status st = writer_totals(db->sql, writer, now_ms > 0 ? now_ms : wall_ms(), events,
+                                  bytes_today, err);
     pthread_mutex_unlock(&db->mu);
     return st;
 }

@@ -74,7 +74,7 @@ $(eval $(call VARIANT,test))
 $(eval $(call VARIANT,sanitize))
 $(eval $(call VARIANT,tsan))
 
-TESTS := test_core test_parity test_delta test_concurrency test_lexical test_supersede
+TESTS := test_core test_parity test_delta test_concurrency test_lexical test_supersede test_hygiene
 
 .SECONDARY:
 
@@ -225,6 +225,7 @@ test: $(addprefix build/test/,$(TESTS)) go-test smoke
 	./build/test/test_concurrency
 	./build/test/test_lexical
 	./build/test/test_supersede
+	./build/test/test_hygiene
 
 # Real binaries: HTTP round trip, SIGTERM drain, CLI lock, loopback enforcement.
 smoke: go-build
@@ -253,6 +254,8 @@ sanitize: $(addprefix build/sanitize/,$(TESTS))
 	  ./build/sanitize/test_lexical
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
 	  ./build/sanitize/test_supersede
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
+	  ./build/sanitize/test_hygiene
 ifeq ($(METAL),1)
 	$(MAKE) build/sanitize/test_metal
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
@@ -261,10 +264,11 @@ endif
 
 # ThreadSanitizer over the core tests and the reader/writer/compaction
 # stress test (CPU backends; the Metal framework is not TSan-instrumented).
-tsan: build/tsan/test_core build/tsan/test_concurrency build/tsan/test_supersede
+tsan: build/tsan/test_core build/tsan/test_concurrency build/tsan/test_supersede build/tsan/test_hygiene
 	TSAN_OPTIONS=halt_on_error=1 ./build/tsan/test_core
 	TSAN_OPTIONS=halt_on_error=1 MEM_TEST_BACKENDS=cpu,cpu-ref ./build/tsan/test_concurrency
 	TSAN_OPTIONS=halt_on_error=1 ./build/tsan/test_supersede
+	TSAN_OPTIONS=halt_on_error=1 ./build/tsan/test_hygiene
 
 doctor:
 	@./scripts/doctor.sh

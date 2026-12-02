@@ -67,6 +67,20 @@ static const char *const k_migrations[] = {
     "  REFERENCES events (pk) ON DELETE SET NULL;"
     "CREATE INDEX events_superseded_by ON events (superseded_by) "
     "  WHERE superseded_by IS NOT NULL;",
+    /* 4: hygiene. Per-event expiry (NULL = never), the writing identity for
+     * quotas, per-writer daily byte usage (kept across deletes so deleting
+     * does not refund the day's budget) and an exact-duplicate lookup. */
+    "ALTER TABLE events ADD COLUMN expires_at_ms INTEGER CHECK (expires_at_ms > 0);"
+    "ALTER TABLE events ADD COLUMN writer TEXT;"
+    "CREATE INDEX events_expiry ON events (expires_at_ms) WHERE expires_at_ms IS NOT NULL;"
+    "CREATE INDEX events_by_writer ON events (writer) WHERE writer IS NOT NULL;"
+    "CREATE INDEX events_dedupe ON events (namespace, role, length(text));"
+    "CREATE TABLE writer_usage ("
+    "  writer TEXT NOT NULL,"
+    "  day INTEGER NOT NULL,"
+    "  bytes INTEGER NOT NULL,"
+    "  PRIMARY KEY (writer, day)"
+    ") STRICT, WITHOUT ROWID;",
 };
 
 #define MIGRATION_COUNT ((int)(sizeof k_migrations / sizeof k_migrations[0]))
