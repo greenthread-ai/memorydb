@@ -61,6 +61,12 @@ static const char *const k_migrations[] = {
     "INSERT INTO chunks_fts (rowid, text) "
     "SELECT c.id, CAST(substr(e.text, c.byte_start + 1, c.byte_end - c.byte_start) AS TEXT) "
     "FROM chunks c JOIN events e ON e.pk = c.event_pk;",
+    /* 3: supersede. A newer event in the same namespace can replace older
+     * ones; deleting the newer event un-supersedes them (SET NULL). */
+    "ALTER TABLE events ADD COLUMN superseded_by INTEGER "
+    "  REFERENCES events (pk) ON DELETE SET NULL;"
+    "CREATE INDEX events_superseded_by ON events (superseded_by) "
+    "  WHERE superseded_by IS NOT NULL;",
 };
 
 #define MIGRATION_COUNT ((int)(sizeof k_migrations / sizeof k_migrations[0]))

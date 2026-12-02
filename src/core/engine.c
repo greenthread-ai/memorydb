@@ -104,12 +104,14 @@ static const char k_lexical_sql[] =
     "SELECT f.rowid, bm25(chunks_fts) AS s FROM chunks_fts f "
     "JOIN chunks c ON c.id = f.rowid JOIN events e ON e.pk = c.event_pk "
     "WHERE chunks_fts MATCH ?1 AND e.namespace = ?2 AND (?3 IS NULL OR e.conversation_id = ?3) "
+    "AND (?5 OR e.superseded_by IS NULL) "
     "ORDER BY s, f.rowid LIMIT ?4";
 
 static const char k_hydrate_sql[] =
     "SELECT e.pk, e.event_id, e.namespace, e.conversation_id, e.role, e.ordinal, "
     "e.created_at_ms, c.byte_start, c.byte_end, "
-    "substr(e.text, c.byte_start + 1, c.byte_end - c.byte_start) "
+    "substr(e.text, c.byte_start + 1, c.byte_end - c.byte_start), "
+    "(SELECT s.event_id FROM events s WHERE s.pk = e.superseded_by) "
     "FROM chunks c JOIN events e ON e.pk = c.event_pk WHERE c.id = ?";
 
 mem_status mem_open(const mem_open_options *opts, mem_db **out, mem_error *err) {
@@ -230,6 +232,15 @@ static mem_status validate_event(const mem_db *db, const mem_event_input *e, uin
         return mem_fail(err, MEM_ERR_INVALID, "event %u: metadata is not valid UTF-8", idx);
     if (e->chunk_count > MEM_MAX_CHUNKS_PER_EVENT || (e->chunks == NULL && e->chunk_count))
         return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid chunk count", idx);
+    if (e->supersedes_count > MEM_MAX_SUPERSEDES || (e->supersedes == NULL && e->supersedes_count))
+        return mem_fail(err, MEM_ERR_INVALID, "event %u: supersedes must list at most %u event_ids",
+                        idx, MEM_MAX_SUPERSEDES);
+    for (uint32_t k = 0; k < e->supersedes_count; k++) {
+        if (!mem_id_valid(e->supersedes[k], MEM_MAX_ID_BYTES))
+            return mem_fail(err, MEM_ERR_INVALID, "event %u: invalid supersedes event_id", idx);
+        if (strcmp(e->supersedes[k], e->event_id) == 0)
+            return mem_fail(err, MEM_ERR_INVALID, "event %u: an event cannot supersede itself", idx);
+    }
     uint32_t prev_end = 0;
     for (uint32_t c = 0; c < e->chunk_count; c++) {
         const mem_chunk_input *ch = &e->chunks[c];
@@ -474,6 +485,121 @@ static mem_status publish_delete(mem_db *db, const char *ns, const char *conv,
     return st == MEM_OK ? MEM_OK : publish_failed(db, err, tmp.message);
 }
 
+/* ---------------------------------------------------------- supersede */
+
+/* Marks e's supersedes targets (same namespace) as superseded by pk, inside
+ * the append transaction. For an identical replay, verifies instead. */
+static mem_status apply_supersedes(mem_db *db, const mem_event_input *e, int64_t pk,
+                                   bool replayed, uint32_t idx, mem_error *err) {
+    if (e->supersedes_count == 0) {
+        return MEM_OK;
+    }
+    sqlite3_stmt *find = NULL, *upd = NULL;
+    mem_status st = MEM_OK;
+    if (sqlite3_prepare_v2(db->sql,
+                           "SELECT pk, superseded_by FROM events WHERE namespace = ? AND event_id = ?",
+                           -1, &find, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db->sql, "UPDATE events SET superseded_by = ? WHERE pk = ?", -1, &upd,
+                           NULL) != SQLITE_OK) {
+        st = mem_fail(err, MEM_ERR_INTERNAL, "prepare: %s", sqlite3_errmsg(db->sql));
+    }
+    for (uint32_t k = 0; st == MEM_OK && k < e->supersedes_count; k++) {
+        sqlite3_reset(find);
+        sqlite3_bind_text(find, 1, e->namespace_, -1, SQLITE_STATIC);
+        sqlite3_bind_text(find, 2, e->supersedes[k], -1, SQLITE_STATIC);
+        int rc = sqlite3_step(find);
+        if (rc == SQLITE_DONE) {
+            st = mem_fail(err, MEM_ERR_NOT_FOUND,
+                          "event %u: supersedes an event_id that does not exist in the namespace", idx);
+            break;
+        }
+        if (rc != SQLITE_ROW) {
+            st = mem_fail(err, MEM_ERR_IO, "supersede lookup: %s", sqlite3_errmsg(db->sql));
+            break;
+        }
+        int64_t target = sqlite3_column_int64(find, 0);
+        int64_t cur = sqlite3_column_type(find, 1) == SQLITE_NULL ? 0 : sqlite3_column_int64(find, 1);
+        if (replayed) {
+            if (cur != pk) {
+                st = mem_fail(err, MEM_ERR_CONFLICT,
+                              "event %u: conflicting replay (supersedes differs)", idx);
+            }
+            continue;
+        }
+        sqlite3_reset(upd);
+        sqlite3_bind_int64(upd, 1, pk);
+        sqlite3_bind_int64(upd, 2, target);
+        if ((rc = sqlite3_step(upd)) != SQLITE_DONE) {
+            st = mem_fail(err, mem_sqlite_status(rc), "supersede: %s", sqlite3_errmsg(db->sql));
+        }
+    }
+    sqlite3_finalize(find);
+    sqlite3_finalize(upd);
+    return st;
+}
+
+/* Chunks (with vectors) of the events superseded by pk, grouped by
+ * conversation, for publishing the snapshot flag. */
+typedef struct sup_item {
+    char conv[MEM_MAX_ID_BYTES + 1];
+    int64_t id;
+} sup_item;
+
+typedef struct sup_list {
+    sup_item *v;
+    uint32_t n, cap;
+} sup_list;
+
+static mem_status sup_collect(mem_db *db, int64_t pk, sup_list *out, mem_error *err) {
+    sqlite3_stmt *q = NULL;
+    int rc = sqlite3_prepare_v2(db->sql,
+                                "SELECT e.conversation_id, c.id FROM events e "
+                                "JOIN chunks c ON c.event_pk = e.pk JOIN embeddings m ON m.chunk_id = c.id "
+                                "WHERE e.superseded_by = ? ORDER BY e.conversation_id, c.id",
+                                -1, &q, NULL);
+    if (rc == SQLITE_OK) {
+        sqlite3_bind_int64(q, 1, pk);
+        while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+            if (out->n == out->cap) {
+                uint32_t cap = out->cap ? out->cap * 2 : 16;
+                sup_item *nv = realloc(out->v, (size_t)cap * sizeof *nv);
+                if (nv == NULL) {
+                    rc = SQLITE_NOMEM;
+                    break;
+                }
+                out->v = nv;
+                out->cap = cap;
+            }
+            sup_item *it = &out->v[out->n++];
+            snprintf(it->conv, sizeof it->conv, "%s", (const char *)sqlite3_column_text(q, 0));
+            it->id = sqlite3_column_int64(q, 1);
+        }
+    }
+    sqlite3_finalize(q);
+    if (rc != SQLITE_DONE) {
+        return mem_fail(err, MEM_ERR_IO, "supersede lookup: %s", sqlite3_errstr(rc));
+    }
+    return MEM_OK;
+}
+
+static mem_status sup_apply(mem_db *db, const char *ns, const sup_list *l, bool on, mem_error *err) {
+    int64_t *ids = l->n ? malloc((size_t)l->n * sizeof *ids) : NULL;
+    if (l->n && ids == NULL) {
+        return mem_fail(err, MEM_ERR_RESOURCE, "out of memory");
+    }
+    mem_status st = MEM_OK;
+    for (uint32_t i = 0; st == MEM_OK && i < l->n;) {
+        uint32_t j = i, k = 0;
+        while (j < l->n && strcmp(l->v[j].conv, l->v[i].conv) == 0) {
+            ids[k++] = l->v[j++].id;
+        }
+        st = mem_snapshot_set_superseded(db, ns, l->v[i].conv, ids, k, on, err);
+        i = j;
+    }
+    free(ids);
+    return st;
+}
+
 static mem_status append_locked(mem_db *db, const mem_event_input *events, uint32_t count,
                                 mem_append_result *out, mem_error *err) {
     if (!db->profile.present) {
@@ -519,6 +645,7 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
     stmts s = {0};
     bool in_tx = false;
     uint64_t new_rows = 0, new_groups = 0, new_strings = 0;
+    bool any_sup = false;
     if (st != MEM_OK) {
         goto done;
     }
@@ -559,6 +686,12 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
             st = mem_fail(err, mem_sqlite_status(rc), "lookup: %s", sqlite3_errmsg(db->sql));
         }
         sqlite3_reset(s.find);
+        if (st == MEM_OK) {
+            st = apply_supersedes(db, e, out[i].event_pk, out[i].replayed, i, err);
+            if (!out[i].replayed && e->supersedes_count > 0) {
+                any_sup = true;
+            }
+        }
         if (st != MEM_OK) {
             goto done;
         }
@@ -603,7 +736,27 @@ static mem_status append_locked(mem_db *db, const mem_event_input *events, uint3
     le = NULL;
     if (new_rows > 0) {
         st = publish_append(db, events, count, out, err);
-    } else if (db->dirty) {
+    }
+    if (st == MEM_OK && any_sup && !db->dirty) {
+        /* Flag the superseded events' rows; on failure the index is dirty and
+         * the rebuild reads superseded_by from SQLite. */
+        for (uint32_t i = 0; st == MEM_OK && i < count; i++) {
+            if (out[i].replayed || events[i].supersedes_count == 0) {
+                continue;
+            }
+            sup_list l = {0};
+            mem_error tmp = {{0}};
+            mem_status ss = sup_collect(db, out[i].event_pk, &l, &tmp);
+            if (ss == MEM_OK) {
+                ss = sup_apply(db, events[i].namespace_, &l, true, &tmp);
+            }
+            free(l.v);
+            if (ss != MEM_OK) {
+                st = publish_failed(db, err, tmp.message);
+            }
+        }
+    }
+    if (st == MEM_OK && new_rows == 0 && db->dirty) {
         mem_error tmp = {{0}};
         if (mem_snapshot_rebuild(db, &tmp) != MEM_OK) {
             st = publish_failed(db, err, tmp.message);
@@ -751,6 +904,9 @@ static mem_status hydrate(mem_db *db, mem_reader *rd, const char *backend,
                     total += (size_t)sqlite3_column_bytes(st, str_cols[k]) + 1;
                 }
                 total += (size_t)sqlite3_column_bytes(st, 9) + 1;
+                if (sqlite3_column_type(st, 10) != SQLITE_NULL) {
+                    total += (size_t)sqlite3_column_bytes(st, 10) + 1;
+                }
             } else {
                 mem_hit *h = &r->hits[found];
                 const char **dst[4] = {&h->event_id, &h->namespace_, &h->conversation_id,
@@ -776,6 +932,14 @@ static mem_status hydrate(mem_db *db, mem_reader *rd, const char *backend,
                 h->lexical_rank = items[i].lexical_rank;
                 h->dense_score = items[i].dense_score;
                 h->lexical_score = items[i].lexical_score;
+                if (sqlite3_column_type(st, 10) != SQLITE_NULL) {
+                    const unsigned char *sb = sqlite3_column_text(st, 10);
+                    size_t sbl = (size_t)sqlite3_column_bytes(st, 10);
+                    memcpy(cursor, sb, sbl);
+                    cursor[sbl] = '\0';
+                    h->superseded_by = cursor;
+                    cursor += sbl + 1;
+                }
                 h->event_pk = sqlite3_column_int64(st, 0);
                 h->ordinal = sqlite3_column_int64(st, 5);
                 h->created_at_ms = sqlite3_column_int64(st, 6);
@@ -964,7 +1128,8 @@ static void batch_release(mem_db *db, mem_batch *b, mem_batcher *bt, mem_scratch
 static void member_finish(mem_batcher *bt, mem_batch *b, mem_batch_member *m, mem_snapshot *s,
                           uint32_t top_k, mem_topk_item *items, uint32_t *n, uint64_t *live) {
     if (m->st == MEM_OK) {
-        *n = mem_topk(s, m->scores, m->ranges, m->nranges, m->offs, top_k, items, live);
+        *n = mem_topk(s, m->scores, m->ranges, m->nranges, m->offs, top_k, m->include_sup, items,
+                      live);
     }
     pthread_mutex_lock(&bt->mu);
     b->remaining--;
@@ -976,10 +1141,10 @@ static void member_finish(mem_batcher *bt, mem_batch *b, mem_batch_member *m, me
  * every lane of the backend is busy. Returns the backend status. */
 static mem_status batched_score(mem_db *db, uint32_t slot, mem_snapshot *s, const float *q,
                                 const mem_row_range *ranges, uint32_t nranges, uint32_t top_k,
-                                mem_topk_item *items, uint32_t *n, uint64_t *live,
-                                mem_batch_member *me) {
+                                bool include_sup, mem_topk_item *items, uint32_t *n,
+                                uint64_t *live, mem_batch_member *me) {
     mem_batcher *bt = &db->batchers[slot];
-    *me = (mem_batch_member){.q = q, .ranges = ranges, .nranges = nranges};
+    *me = (mem_batch_member){.q = q, .ranges = ranges, .nranges = nranges, .include_sup = include_sup};
     mem_batch mine;
     mem_batch *b = NULL;
     bool leader = false;
@@ -1107,8 +1272,8 @@ static uint32_t fts_query(const char *text, char *out, size_t cap) {
 
 /* Lexical top-`limit` candidates for a namespace/conversation, best first. */
 static mem_status lexical_candidates(mem_reader *rd, const char *ns, const char *conv,
-                                     const char *match, uint32_t limit, mem_ranked *out,
-                                     uint32_t *n, mem_error *err) {
+                                     const char *match, uint32_t limit, bool include_sup,
+                                     mem_ranked *out, uint32_t *n, mem_error *err) {
     sqlite3_stmt *q = rd->lexical;
     sqlite3_reset(q);
     sqlite3_bind_text(q, 1, match, -1, SQLITE_STATIC);
@@ -1119,6 +1284,7 @@ static mem_status lexical_candidates(mem_reader *rd, const char *ns, const char 
         sqlite3_bind_null(q, 3);
     }
     sqlite3_bind_int64(q, 4, limit);
+    sqlite3_bind_int(q, 5, include_sup ? 1 : 0);
     uint32_t k = 0;
     int rc;
     while ((rc = sqlite3_step(q)) == SQLITE_ROW && k < limit) {
@@ -1180,7 +1346,8 @@ static uint32_t rrf_fuse(const mem_ranked *dense, uint32_t nd, const mem_ranked 
 }
 
 static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_search_mode mode,
-                              const char *qtext, mem_results **out, mem_error *err) {
+                              const char *qtext, bool include_sup, mem_results **out,
+                              mem_error *err) {
     uint64_t t0 = mem_now_ns();
     const bool want_dense = mode != MEM_SEARCH_LEXICAL;
     const bool want_lex = mode != MEM_SEARCH_DENSE;
@@ -1252,7 +1419,7 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_sea
     if (want_dense && scan > 0) {
         uint64_t s0 = mem_now_ns();
         mem_batch_member me;
-        st = batched_score(db, slot, s, q, ranges, nranges, cand, items, &n, &live, &me);
+        st = batched_score(db, slot, s, q, ranges, nranges, cand, include_sup, items, &n, &live, &me);
         dispatched = true;
         if (st != MEM_OK) {
             mem_fail(err, st, "backend %s: score failed: %s", b->caps.name, me.msg);
@@ -1276,8 +1443,8 @@ static mem_status search_impl(mem_db *db, const mem_search_request *req, mem_sea
     }
     if (st == MEM_OK && want_lex) {
         uint64_t l0 = mem_now_ns();
-        st = lexical_candidates(rd, req->namespace_, req->conversation_id, match, cand, lex, &nlex,
-                                err);
+        st = lexical_candidates(rd, req->namespace_, req->conversation_id, match, cand, include_sup,
+                                lex, &nlex, err);
         tm.lexical_ns = mem_now_ns() - l0;
     }
     const mem_ranked *final = dense;
@@ -1370,7 +1537,8 @@ mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **o
                             MEM_MAX_QUERY_TEXT_BYTES);
         }
     }
-    return search_impl(db, req, mode, qtext, out, err);
+    const bool v6 = req->struct_size >= offsetof(mem_search_request, include_superseded) + sizeof(bool);
+    return search_impl(db, req, mode, qtext, v6 && req->include_superseded, out, err);
 }
 
 void mem_free_results(mem_results *results) { free(results); }
@@ -1429,6 +1597,12 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
         sqlite3_finalize(st);
         st = NULL;
     }
+    /* Events this one superseded become visible again (FK ON DELETE SET
+     * NULL); collect their rows now, clear the flags after commit. */
+    sup_list unsup = {0};
+    if (out == MEM_OK) {
+        out = sup_collect(db, pk, &unsup, err);
+    }
     static const char *const dels[] = {
         "DELETE FROM embeddings WHERE chunk_id IN (SELECT id FROM chunks WHERE event_pk = ?)",
         "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE event_pk = ?)",
@@ -1450,16 +1624,25 @@ static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id
     if (out != MEM_OK) {
         sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
         free(ids);
+        free(unsup.v);
         return out;
     }
     rc = sqlite3_exec(db->sql, "COMMIT", NULL, NULL, NULL);
     if (rc != SQLITE_OK) {
         sqlite3_exec(db->sql, "ROLLBACK", NULL, NULL, NULL);
         free(ids);
+        free(unsup.v);
         return mem_fail(err, mem_sqlite_status(rc), "commit: %s", sqlite3_errmsg(db->sql));
     }
     out = publish_delete(db, ns, conv, ids, nids, err);
+    if (out == MEM_OK && unsup.n > 0 && !db->dirty) {
+        mem_error tmp = {{0}};
+        if (sup_apply(db, ns, &unsup, false, &tmp) != MEM_OK) {
+            out = publish_failed(db, err, tmp.message);
+        }
+    }
     free(ids);
+    free(unsup.v);
     return out;
 }
 

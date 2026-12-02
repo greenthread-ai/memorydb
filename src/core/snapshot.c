@@ -42,7 +42,7 @@ bool mem_snapshot_estimate(uint64_t rows, uint32_t dim, uint64_t groups, uint64_
         return false;
     }
     return mem_add_size(total, mat, &total) && mem_add_size(total, ids, &total) &&
-           mem_add_size(total, tomb, &total) &&
+           mem_add_size(total, tomb, &total) && mem_add_size(total, tomb, &total) && /* + sup */
            mem_add_size(total, ns, &total) && mem_add_size(total, conv, &total) &&
            mem_add_size(total, runs, &total) &&
            mem_add_size(total, (size_t)string_bytes + 1, &total) && (*out = total, true);
@@ -67,6 +67,7 @@ static void snapshot_free(mem_db *db, mem_snapshot *s) {
     mem_tfree(&db->alloc, s->matrix, s->matrix_alloc);
     mem_tfree(&db->alloc, s->chunk_ids, s->chunk_ids_alloc);
     mem_tfree(&db->alloc, s->tomb, s->tomb_alloc);
+    mem_tfree(&db->alloc, s->sup, s->sup_alloc);
     mem_tfree(&db->alloc, s->ns, s->ns_alloc);
     mem_tfree(&db->alloc, s->conv, s->conv_alloc);
     mem_tfree(&db->alloc, s->strings, s->strings_alloc);
@@ -127,6 +128,8 @@ static mem_status snap_alloc(mem_db *db, uint64_t base, uint64_t min_delta, uint
     s->chunk_ids_alloc = s->chunk_ids ? ids : 0;
     s->tomb = mem_talloc(&db->alloc, tomb);
     s->tomb_alloc = s->tomb ? tomb : 0;
+    s->sup = mem_talloc(&db->alloc, tomb);
+    s->sup_alloc = s->sup ? tomb : 0;
     s->ns = mem_talloc(&db->alloc, ns);
     s->ns_alloc = s->ns ? ns : 0;
     s->conv = mem_talloc(&db->alloc, conv);
@@ -135,7 +138,7 @@ static mem_status snap_alloc(mem_db *db, uint64_t base, uint64_t min_delta, uint
     s->strings_alloc = s->strings ? (size_t)string_bytes + 1 : 0;
     s->runs = mem_talloc(&db->alloc, runs);
     s->runs_alloc = s->runs ? runs : 0;
-    if (s->matrix == NULL || s->chunk_ids == NULL || s->tomb == NULL ||
+    if (s->matrix == NULL || s->chunk_ids == NULL || s->tomb == NULL || s->sup == NULL ||
         s->ns == NULL || s->conv == NULL || s->strings == NULL || s->runs == NULL) {
         snapshot_free(db, s);
         goto budget;
@@ -154,7 +157,7 @@ budget:;
 
 static void recount(mem_snapshot *s) {
     s->total_bytes = sizeof *s + s->matrix_alloc + s->chunk_ids_alloc +
-                     s->tomb_alloc + s->ns_alloc + s->conv_alloc + s->strings_alloc +
+                     s->tomb_alloc + s->sup_alloc + s->ns_alloc + s->conv_alloc + s->strings_alloc +
                      s->runs_alloc;
     for (uint32_t i = 0; i < s->nruns; i++) {
         s->total_bytes += s->runs[i].names_alloc;
@@ -232,7 +235,7 @@ static const char k_group_sql[] =
     "GROUP BY e.namespace, e.conversation_id ORDER BY e.namespace, e.conversation_id";
 
 static const char k_rows_sql[] =
-    "SELECT c.id, m.profile_id, m.dim, m.vector "
+    "SELECT c.id, m.profile_id, m.dim, m.vector, e.superseded_by IS NOT NULL "
     "FROM embeddings m JOIN chunks c ON c.id = m.chunk_id JOIN events e ON e.pk = c.event_pk "
     "ORDER BY e.namespace, e.conversation_id, c.id";
 
@@ -353,6 +356,10 @@ static mem_status build(mem_db *db, mem_snapshot **out, mem_error *err) {
             goto done;
         }
         s->chunk_ids[i] = cid;
+        if (sqlite3_column_int(q, 4)) {
+            s->sup[i >> 6] |= (uint64_t)1 << (i & 63);
+            s->sup_count++;
+        }
         i++;
     }
     if (rc != SQLITE_DONE) {
@@ -567,6 +574,10 @@ static mem_status compact(mem_db *db, uint64_t extra, mem_error *err) {
             memcpy(s->matrix + (size_t)row * dim, old->matrix + (size_t)r * dim,
                    (size_t)dim * sizeof(float));
             s->chunk_ids[row] = old->chunk_ids[r];
+            if (mem_sup_count(old) > 0 && mem_sup_get(old, r)) {
+                s->sup[row >> 6] |= (uint64_t)1 << (row & 63);
+                s->sup_count++;
+            }
             row++;
         }
         s->conv[s->conv_count - 1].hi = row;
@@ -681,6 +692,46 @@ mem_status mem_snapshot_append(mem_db *db, const mem_event_input *events, uint32
     }
     db->snap_groups = (uint64_t)s->conv_count + s->nruns;
     db->delta_publishes++;
+    return MEM_OK;
+}
+
+/* ---------------------------------------------------------- supersede */
+
+static bool find_row(const mem_snapshot *s, uint64_t lo, uint64_t hi, int64_t id, uint64_t *row);
+
+mem_status mem_snapshot_set_superseded(mem_db *db, const char *ns, const char *conv,
+                                       const int64_t *chunk_ids, uint32_t n, bool on,
+                                       mem_error *err) {
+    mem_snapshot *s = db->snap;
+    if (s == NULL || n == 0) {
+        return MEM_OK; /* dirty index: the rebuild reads superseded_by from SQLite */
+    }
+    const mem_ns_range *nr = find_ns(s, ns);
+    const mem_conv_range *cr = nr ? find_conv(s, nr, conv) : NULL;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t row = 0;
+        bool found = cr != NULL && find_row(s, cr->lo, cr->hi, chunk_ids[i], &row);
+        for (uint32_t r = 0; !found && r < s->nruns; r++) {
+            const mem_delta_run *run = &s->runs[r];
+            if (strcmp(run->ns, ns) == 0 && strcmp(run->conv, conv) == 0) {
+                found = find_row(s, run->lo, run->hi, chunk_ids[i], &row);
+            }
+        }
+        if (!found) {
+            mem_snapshot_drop(db);
+            return mem_fail(err, MEM_ERR_INTERNAL, "superseded chunk %lld not in snapshot",
+                            (long long)chunk_ids[i]);
+        }
+        uint64_t bit = (uint64_t)1 << (row & 63);
+        bool was = mem_sup_get(s, row);
+        if (on && !was) {
+            __atomic_fetch_or(&s->sup[row >> 6], bit, __ATOMIC_RELAXED);
+            __atomic_store_n(&s->sup_count, s->sup_count + 1, __ATOMIC_RELAXED);
+        } else if (!on && was) {
+            __atomic_fetch_and(&s->sup[row >> 6], ~bit, __ATOMIC_RELAXED);
+            __atomic_store_n(&s->sup_count, s->sup_count - 1, __ATOMIC_RELAXED);
+        }
+    }
     return MEM_OK;
 }
 

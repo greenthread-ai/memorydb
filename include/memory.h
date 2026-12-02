@@ -62,7 +62,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 5u /* 5: lexical (FTS5/BM25) and hybrid (RRF) search modes */
+#define MEM_ABI_VERSION 6u /* 6: supersede (mem_event_input, search filter, hit field) */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -153,7 +153,15 @@ typedef struct mem_event_input {
     const char *profile_id;   /* must equal the database profile */
     const mem_chunk_input *chunks; /* sorted, non-overlapping */
     uint32_t chunk_count;
+    /* ABI 6: event IDs in the same namespace that this event replaces. They
+     * stay stored (exact bytes) but are hidden from search unless a request
+     * sets include_superseded. Each must exist (earlier in the database or
+     * earlier in the same batch) and differ from this event. NULL/0 = none. */
+    const char *const *supersedes;
+    uint32_t supersedes_count;    /* <= MEM_MAX_SUPERSEDES */
 } mem_event_input;
+
+#define MEM_MAX_SUPERSEDES 64u
 
 typedef struct mem_append_result {
     int64_t event_pk;         /* internal stable event key */
@@ -185,6 +193,8 @@ typedef struct mem_search_request {
     const char *query_text;   /* lexical/hybrid: UTF-8, <= MEM_MAX_QUERY_TEXT_BYTES. Each
                                  whitespace-separated word is matched as a quoted FTS5
                                  phrase and words are OR-ed (no FTS query syntax). */
+    /* ABI 6 (smaller struct_size = false): also return superseded events. */
+    bool include_superseded;
 } mem_search_request;
 
 typedef struct mem_hit {
@@ -207,6 +217,8 @@ typedef struct mem_hit {
     uint32_t lexical_rank;
     float dense_score;        /* cosine, valid when dense_rank > 0 */
     float lexical_score;      /* -bm25, valid when lexical_rank > 0 */
+    /* ABI 6: event_id of the event that superseded this one, or NULL. */
+    const char *superseded_by;
 } mem_hit;
 
 typedef struct mem_timings {

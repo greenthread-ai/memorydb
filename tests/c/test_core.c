@@ -167,7 +167,7 @@ static void test_open_and_pragmas(void) {
     CHECK(strcmp((const char *)sqlite3_column_text(st, 0), "wal") == 0);
     sqlite3_finalize(st);
     sqlite3_prepare_v2(raw, "PRAGMA user_version", -1, &st, NULL);
-    CHECK(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 2);
+    CHECK(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 3);
     sqlite3_finalize(st);
     sqlite3_close(raw);
 

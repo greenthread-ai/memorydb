@@ -93,6 +93,9 @@ typedef struct mem_snapshot {
     uint64_t *tomb; /* cap_rows bits */
     size_t tomb_alloc;
     uint64_t tomb_count;
+    uint64_t *sup; /* cap_rows bits: event superseded (hidden unless requested) */
+    size_t sup_alloc;
+    uint64_t sup_count;
     mem_ns_range *ns;
     uint32_t ns_count;
     size_t ns_alloc;
@@ -119,6 +122,12 @@ static inline bool mem_tomb_get(const mem_snapshot *s, uint64_t row) {
 }
 static inline uint64_t mem_tomb_count(const mem_snapshot *s) {
     return __atomic_load_n(&s->tomb_count, __ATOMIC_RELAXED);
+}
+static inline bool mem_sup_get(const mem_snapshot *s, uint64_t row) {
+    return (__atomic_load_n(&s->sup[row >> 6], __ATOMIC_RELAXED) >> (row & 63)) & 1u;
+}
+static inline uint64_t mem_sup_count(const mem_snapshot *s) {
+    return __atomic_load_n(&s->sup_count, __ATOMIC_RELAXED);
 }
 
 /* Delta capacity reserved beyond `live` rows when (re)building. */
@@ -170,6 +179,7 @@ typedef struct mem_batch_member {
     char msg[200];
     mem_backend_timing bt;
     uint32_t batch_size;
+    bool include_sup;
     bool done;
 } mem_batch_member;
 
@@ -259,6 +269,11 @@ mem_status mem_snapshot_append(mem_db *db, const mem_event_input *events, uint32
 /* Marks a deleted event's chunks as tombstones (compacting past threshold). */
 mem_status mem_snapshot_tombstone(mem_db *db, const char *ns, const char *conv,
                                   const int64_t *chunk_ids, uint32_t n, mem_error *err);
+/* Sets or clears the superseded flag of an event's chunks (caller holds
+ * mu). Rows not in the snapshot are ignored only if the index is dirty. */
+mem_status mem_snapshot_set_superseded(mem_db *db, const char *ns, const char *conv,
+                                       const int64_t *chunk_ids, uint32_t n, bool on,
+                                       mem_error *err);
 /* Collects the row ranges eligible for a filter into out (capacity
  * 1 + MEM_DELTA_MAX_RUNS); returns the count and the total rows. */
 uint32_t mem_snapshot_ranges(const mem_snapshot *s, const char *ns, const char *conv,
@@ -273,7 +288,7 @@ typedef struct mem_topk_item {
     int64_t chunk_id;
 } mem_topk_item;
 uint32_t mem_topk(const mem_snapshot *s, const float *scores, const mem_row_range *ranges,
-                  uint32_t nranges, const size_t *offs, uint32_t k, mem_topk_item *out,
-                  uint64_t *live);
+                  uint32_t nranges, const size_t *offs, uint32_t k, bool include_sup,
+                  mem_topk_item *out, uint64_t *live);
 
 #endif

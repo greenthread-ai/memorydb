@@ -379,27 +379,74 @@ static void test_consistency(void) {
     mem_close(db);
 }
 
-/* A schema-1 (V0.2) database is upgraded in place and backfilled. */
-static void test_migration(const char *src) {
-    char path[512], sql[700];
-    snprintf(path, sizeof path, "%s/v02.db", g_dir);
+/* Schema 1 exactly as shipped (migration 1 is frozen; copied here so the
+ * test builds a genuine pre-V0.3 database). */
+static const char k_schema_v1[] =
+    "CREATE TABLE meta (  key TEXT PRIMARY KEY,  value TEXT NOT NULL) STRICT;CREATE TABLE profiles ( "
+    " id TEXT PRIMARY KEY,  dim INTEGER NOT NULL CHECK (dim BETWEEN 1 AND 4096),  provider TEXT NOT N"
+    "ULL,  model TEXT NOT NULL,  revision TEXT NOT NULL,  tokenizer TEXT NOT NULL,  normalization TEX"
+    "T NOT NULL) STRICT;CREATE TABLE events (  pk INTEGER PRIMARY KEY AUTOINCREMENT,  namespace TEXT "
+    "NOT NULL,  event_id TEXT NOT NULL,  conversation_id TEXT NOT NULL,  ordinal INTEGER NOT NULL,  r"
+    "ole TEXT NOT NULL,  text BLOB NOT NULL,  created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= "
+    "0),  metadata BLOB,  UNIQUE (namespace, event_id)) STRICT;CREATE INDEX events_by_conversation ON"
+    " events (namespace, conversation_id, ordinal);CREATE TABLE chunks (  id INTEGER PRIMARY KEY AUTO"
+    "INCREMENT,  event_pk INTEGER NOT NULL REFERENCES events (pk) ON DELETE CASCADE,  seq INTEGER NOT"
+    " NULL,  byte_start INTEGER NOT NULL,  byte_end INTEGER NOT NULL,  token_count INTEGER NOT NULL, "
+    " tokenizer TEXT NOT NULL,  UNIQUE (event_pk, seq),  CHECK (byte_start >= 0 AND byte_end > byte_s"
+    "tart),  CHECK (token_count BETWEEN 1 AND 256)) STRICT;CREATE TABLE embeddings (  chunk_id INTEGE"
+    "R PRIMARY KEY REFERENCES chunks (id) ON DELETE CASCADE,  profile_id TEXT NOT NULL REFERENCES pro"
+    "files (id),  dim INTEGER NOT NULL,  vector BLOB NOT NULL) STRICT;";
+
+/* Copies the data of a current database into a genuine schema-1 file. */
+static void make_v1_copy(const char *src, const char *dst) {
     sqlite3 *raw;
-    sqlite3_open(src, &raw);
-    snprintf(sql, sizeof sql, "VACUUM INTO '%s'", path);
-    CHECK(sqlite3_exec(raw, sql, NULL, NULL, NULL) == SQLITE_OK);
+    CHECK(sqlite3_open(dst, &raw) == SQLITE_OK);
+    char sql[1400];
+    char *full = malloc(strlen(k_schema_v1) + 1);
+    /* schema first, then the data copy */
+    snprintf(sql, sizeof sql,
+             "PRAGMA user_version = 1; PRAGMA application_id = %d;"
+             "ATTACH '%s' AS s;"
+             "INSERT INTO meta SELECT * FROM s.meta;"
+             "INSERT INTO profiles SELECT * FROM s.profiles;"
+             "INSERT INTO events (pk, namespace, event_id, conversation_id, ordinal, role, text, created_at_ms, metadata) "
+             "  SELECT pk, namespace, event_id, conversation_id, ordinal, role, text, created_at_ms, metadata FROM s.events;"
+             "INSERT INTO chunks SELECT * FROM s.chunks;"
+             "INSERT INTO embeddings SELECT * FROM s.embeddings;"
+             "DETACH s;",
+             0x4D454D31, src);
+    strcpy(full, k_schema_v1);
+    char *err = NULL;
+    int rc = sqlite3_exec(raw, "PRAGMA journal_mode = WAL;", NULL, NULL, &err);
+    if (rc == SQLITE_OK) rc = sqlite3_exec(raw, full, NULL, NULL, &err);
+    if (rc == SQLITE_OK) rc = sqlite3_exec(raw, sql, NULL, NULL, &err);
+    if (rc != SQLITE_OK) fprintf(stderr, "  v1 copy: %s\n", err ? err : "?");
+    CHECK(rc == SQLITE_OK);
+    sqlite3_free(err);
+    free(full);
     sqlite3_close(raw);
-    sqlite3_open(path, &raw);
-    CHECK(sqlite3_exec(raw, "DROP TABLE chunks_fts; PRAGMA user_version = 1;", NULL, NULL, NULL) == SQLITE_OK);
-    sqlite3_close(raw);
+}
+
+/* A schema-1 (V0.2) database is upgraded in place (v2 FTS backfill, v3
+ * supersede column) and its lexical results match a natively indexed one. */
+static void test_migration(const char *src) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/v02.db", g_dir);
+    make_v1_copy(src, path);
     CHECK(scalar(path, "PRAGMA user_version") == 1);
+    CHECK(scalar(path, "SELECT count(*) FROM sqlite_schema WHERE name = 'chunks_fts'") == 0);
     mem_open_options o = {.struct_size = sizeof o, .path = path, .backend = MEM_BACKEND_CPU};
     mem_db *db = NULL;
     mem_error err = {{0}};
     CHECK(mem_open(&o, &db, &err) == MEM_OK);
-    CHECK(scalar(path, "PRAGMA user_version") == 2);
+    if (db == NULL) {
+        fprintf(stderr, "  migrate open: %s\n", err.message);
+        return;
+    }
+    CHECK(scalar(path, "PRAGMA user_version") == 3);
+    CHECK(scalar(path, "SELECT count(*) FROM pragma_table_info('events') WHERE name = 'superseded_by'") == 1);
     CHECK(fts_count(path, NULL) == scalar(path, "SELECT count(*) FROM chunks"));
     CHECK(fts_count(path, NULL) == 2 * EVENTS);
-    /* Backfilled spans match a freshly indexed database. */
     for (int n = 0; n < NS; n++) {
         mem_results *a = search(db, MEM_SEARCH_LEXICAL, k_ns[n], NULL, "postgres heron", NULL, 20, NULL);
         mem_db *orig = NULL;
