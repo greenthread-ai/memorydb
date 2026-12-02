@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "memorydb"
+version = "0.1.0"
+description = "Stdlib-only Python client for the MemoryDB (memoryd) HTTP API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+dependencies = []
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: OS Independent"]
+
+[tool.setuptools]
+packages = ["memorydb"]

@@ -1,0 +1,11 @@
+README.md
+pyproject.toml
+memorydb/__init__.py
+memorydb/client.py
+memorydb/errors.py
+memorydb/testing.py
+memorydb.egg-info/PKG-INFO
+memorydb.egg-info/SOURCES.txt
+memorydb.egg-info/dependency_links.txt
+memorydb.egg-info/top_level.txt
+tests/test_client.py

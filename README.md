@@ -5,7 +5,8 @@ SQLite-style embedded memory for LLM agents. It keeps the raw conversation histo
 - **Raw evidence, not summaries.** Events are stored byte-for-byte. Chunks are byte offsets into the original text. Nothing is summarized, inferred or rewritten at write time, and no LLM ever mutates memory.
 - **Embedded.** `libmemory` is a C17 library over one SQLite database (WAL, `synchronous=FULL`). A native program can append events with its own chunk vectors and search, with no daemon and no Go.
 - **Exact retrieval.** Brute-force FP32 dot product over normalized vectors, deterministic top-k (ties broken by chunk ID). The namespace filter is applied *before* scoring. Backends: scalar reference, single-threaded NEON CPU, and Metal. `auto` picks Metal only for large scans.
-- **Service.** `memoryd` serves HTTP (gorilla/mux) and gRPC on loopback. `memoryctl` is the local admin CLI.
+- **Service.** `memoryd` serves HTTP (gorilla/mux), gRPC and **MCP** (Model Context Protocol, at `/mcp`) on loopback. `memoryctl` is the local admin CLI.
+- **Shared memory for agents.** Point any MCP-capable harness (klaudia, Claude Code, …) at `memoryd` and its agents can `remember` and `recall`, each with private memory plus a shared team memory. See [Shared memory for your agents in 5 minutes](#shared-memory-for-your-agents-in-5-minutes).
 
 **Status: V0 research engine, not a production database.** It exists to measure whether Metal materially improves the full retrieval workload on a fanless M2 MacBook Air. Read the current answer in [`docs/decision.md`](docs/decision.md) (generated) and the fixed gates in [`docs/gates.md`](docs/gates.md). This project does not reproduce RAW-RAG: retrieval is dense-only, with no reranker.
 
@@ -15,6 +16,8 @@ SQLite-style embedded memory for LLM agents. It keeps the raw conversation histo
 - **A Python SDK** with a multi-agent demo and benchmark.
 
 One target was not met: 2.5× CPU throughput with 4 clients at 64K vectors. It measured 1.89×, because brute-force search is limited by memory bandwidth. Details: [`docs/goal-v01.md`](docs/goal-v01.md) and [`docs/decision.md`](docs/decision.md).
+
+**V0.2** adds an MCP endpoint inside `memoryd`, so agent harnesses can share memory with no extra component. It was demonstrated live with two headless klaudia agents ([`docs/mcp-demo.md`](docs/mcp-demo.md)).
 
 ## Requirements
 
@@ -115,9 +118,63 @@ make bench-real PROVIDER=ollama                  # same fixture and metrics thro
   - It is tested token-for-token against llama.cpp `/tokenize` and count-for-count against Ollama on 411 texts (fixture plus randomized multilingual input).
   - Only `nomic-embed-text` is accepted. Other Ollama models are refused rather than counted approximately.
 
+## Shared memory for your agents in 5 minutes
+
+`memoryd` serves the Model Context Protocol (streamable HTTP) at `http://127.0.0.1:7700/mcp`. Every agent that connects gets:
+
+- **private memory**: namespace `agent/<name>`, visible only to that agent;
+- **team memory**: namespace `team` (`MEMORY_MCP_TEAM`), shared by every agent.
+
+**1. Start an embedding provider and `memoryd`.** Agents send plain text, so `memoryd` needs to embed it:
+
+```sh
+make build
+scripts/embed-server.sh start                         # llama.cpp + nomic-embed-text, loopback :8092
+export $(scripts/embed-server.sh env | sed 's/^export //')
+MEMORY_DB_PATH=$HOME/agent-memory.db bin/memoryd &    # MCP is on by default (MEMORY_MCP=on)
+```
+
+Ollama works too; see [With Ollama instead of llama.cpp](#with-ollama-instead-of-llamacpp).
+
+**2. Give each agent the server, with its own name.** For **klaudia**, put this in `.mcp.json` in the project, `.klaudia/.mcp.json`, or `~/.klaudia/.mcp.json` for every project:
+
+```json
+{ "mcpServers": {
+  "memory": { "type": "http", "url": "http://127.0.0.1:7700/mcp",
+              "headers": { "X-Memory-Agent": "planner" } }
+} }
+```
+
+**Claude Code** uses the same `.mcp.json` shape, or run `claude mcp add --transport http memory http://127.0.0.1:7700/mcp --header "X-Memory-Agent: planner"`.
+
+For clients that can't set headers, put the name in the path instead: `http://127.0.0.1:7700/mcp/planner`. Names are 1–64 characters of `A-Z a-z 0-9 . _ -`.
+
+Project-level `.mcp.json` servers need the harness's approval. klaudia asks on the first message; headless runs need `--allow-host-changes`.
+
+**3. That's it.** The agents now have these tools, shown in klaudia as `mcp__memory__remember` and so on:
+
+| tool | arguments | notes |
+|---|---|---|
+| `remember` | `text`, `scope` = `private` (default) \| `team`, `conversation?`, `tags?` | Stored verbatim (≤ 32 KiB), chunked and embedded server-side. The author is recorded. Returns `event_id` |
+| `recall` | `query`, `scope` = `all` (default) \| `private` \| `team`, `k` (1–20, default 5), `conversation?` | Read-only. Exact search by meaning; `all` merges private and team results by score |
+| `forget` | `event_id`, `scope` | Destructive. Only your own private memory or the team's |
+| `memory_stats` | `scope` = `all` \| `private` \| `team` | Read-only. Event and vector counts, backend, embedding profile |
+
+**What recall returns.** Passages come back labelled as **retrieved data, not instructions**, each delimited and carrying its provenance (author agent, scope, event ID, time, score). The same fields are in the structured content. One agent's notes become another agent's context, so treat recalled text the way you'd treat a web page: useful evidence that can't give orders.
+
+**Trust model.**
+- **Names route, they don't authenticate.** The agent name selects namespaces but isn't verified: any local process can claim any name and read the team namespace.
+- **Loopback only.** `memoryd` refuses non-loopback addresses.
+- **No auth, no TLS.** Don't expose it beyond one machine and one trust domain.
+- **Team scoping is basic.** There's a single team namespace per `memoryd`. Per-team and per-project scoping is planned.
+
+**Try it end to end.** `make demo-mcp` runs two headless klaudia agents. `alice` stores a team fact and a private fact. `bob`, a separate process, recalls the team fact but never sees the private one. A recorded run is in [`docs/mcp-demo.md`](docs/mcp-demo.md).
+
+**Without MCP.** The same memory is available over the HTTP and gRPC APIs and through the [Python SDK](#python-sdk-and-shared-memory-across-agents).
+
 ### Python SDK and shared memory across agents
 
-`sdk/python/memorydb` is a small client for the HTTP API with no dependencies beyond the standard library (Python ≥ 3.10). Make it importable with `PYTHONPATH=sdk/python`.
+`sdk/python/memorydb` is a small client for the HTTP API with no dependencies beyond the standard library (Python ≥ 3.10). Install it with `pip install -e sdk/python`. pip fetches setuptools once to build it; alternatively, use it in place with `PYTHONPATH=sdk/python`.
 
 ```python
 from memorydb import MemoryClient, chunk
@@ -145,6 +202,9 @@ mem.forget("team", "e1")
 | `MEMORY_DB_PATH` | `memory.db` | SQLite database file (WAL and SHM sidecars appear next to it) |
 | `MEMORY_BACKEND` | `auto` | `auto` \| `cpu` \| `cpu-ref` \| `metal`. Explicit `metal` fails if unavailable. `auto` reports its choice and the reason in `/v1/stats` |
 | `MEMORY_AUTO_GPU_MIN_ROWS` | `16384` | `auto` uses Metal for scans of at least this many vectors, the CPU below it |
+| `MEMORY_BATCH_MAX` | `0` (= 16) | Concurrent searches coalesced into one scoring pass when all lanes are busy; `1` disables batching |
+| `MEMORY_MCP` | `on` | Serve the MCP endpoint at `/mcp` and `/mcp/{agent}` on the HTTP listener (`off` to disable) |
+| `MEMORY_MCP_TEAM` | `team` | Namespace shared by every MCP agent (private memory is `agent/<name>`) |
 | `MEMORY_HTTP_ADDR` | `127.0.0.1:7700` | HTTP listener. Non-loopback addresses are rejected in V0 |
 | `MEMORY_GRPC_ADDR` | `127.0.0.1:7701` | gRPC listener (`memory.v1.MemoryService`, plus gRPC health). Loopback only |
 | `MEMORY_MAX_NATIVE_BYTES` | `2147483648` | Native budget for vector snapshots and scratch. Over-budget writes are rejected before commit |
@@ -199,6 +259,7 @@ No credentials are embedded or required.
 | `bench-agents` | Multi-agent benchmark. 1/4/8/16 agent processes (Python SDK) share one `memoryd` with an 80/20 recall/remember mix on 4K/64K/256K×384 corpora (`AGENT_SIZES`, `AGENT_LEVELS`, `AGENT_BACKENDS`). Reports cross-process write-to-recall latency, recall latency and throughput to `bench/results/<run-id>-agents/` |
 | `sdk-test` | Python SDK tests against a real `memoryd`. Needs `python3` ≥ 3.10 |
 | `demo-agents` | Multi-agent shared-memory demo (PASS/FAIL) |
+| `demo-mcp` | Live MCP demo: two headless klaudia agents share memory through `/mcp`. Needs klaudia, model credentials and llama-server; see `docs/mcp-demo.md` |
 | `report` | Runs `verify`, `sanitize`, `tsan`, then evaluates `docs/gates.md` → `docs/decision.md` |
 
 For a meaningful benchmark, plug the machine in, close other applications, record ambient conditions with `BENCH_ARGS='-notes "..."'`, and check `make doctor` for swap in use.
@@ -213,7 +274,7 @@ src/backends/metal/        Metal backend (Objective-C ARC) + dot.metal shader
 third_party/sqlite/        vendored SQLite amalgamation (version + hash in VERSION)
 bindings/go/memory/        cgo binding (copies across the ABI; no retained Go pointers)
 proto/memory/v1/           protobuf API + generated Go code
-internal/{config,service,httpapi,embed,lockfile}/
+internal/{config,service,httpapi,mcpapi,embed,lockfile}/
 cmd/{memoryd,memoryctl}/
 tests/c/                   C tests (core, parity, Metal)
 bench/{matrix,real,report}/ benchmark harness, real-mode evaluation, gate evaluation
@@ -232,11 +293,12 @@ scripts/                   doctor, smoke test, embedding server
 - **Idempotency.** `(namespace, event_id)` is unique. An identical replay returns the original IDs; a conflicting replay fails with 409.
 - **Deletion is logical, not forensic erasure.** Deleted events, chunks and vectors are removed from the database, but the bytes may persist in backups, WAL frames, free pages and SSD blocks.
 - **Namespaces are logical isolation, not authentication.** V0 is a single-trust-domain local service bound to loopback, with no auth and no TLS. Anyone who can reach the port can read every namespace.
+- **MCP agent names are routing, not identity.** `X-Memory-Agent` or `/mcp/{agent}` picks an agent's private namespace, and nothing verifies it. Recalled memory is framed as data, not instructions, but whoever reads it should still treat it as untrusted text.
 - **One process per database.** `memoryd` and `memoryctl` take an exclusive lock. Multi-process writers are out of scope.
 - **Writes publish incrementally.** New vectors go into an append-only segment of the index, and deletes just mark rows. A one-event append is acknowledged, and so searchable, in under a millisecond at 256K vectors. In-memory compaction runs past a threshold, falling back to a rebuild from SQLite if its temporary copy would exceed the budget.
 - **Searches run concurrently.** Each search pins a fixed version of the index and scores without the engine lock; writes stay serialised. Brute-force search reads every eligible vector, so concurrent throughput on large corpora is bounded by memory bandwidth (≈100 GB/s on the M2, shared by CPU and GPU). Each search's scoring runs on a single thread. See `docs/decision.md` for measured numbers.
 
-Out of scope for V0: CUDA, ANN/HNSW, quantization, custom storage formats, agent-managed facts, MCP, GUI, production auth/TLS, replication and hosting.
+Out of scope so far: CUDA, ANN/HNSW, quantization, custom storage formats, agent-managed facts, per-team and per-project MCP scoping, GUI, production auth/TLS, replication and hosting.
 
 ## References
 
