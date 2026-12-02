@@ -140,6 +140,19 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [ ] Exact-duplicate detection within a namespace: same text and author → returns the existing `event_id` (`duplicate: true`) instead of storing again.
 - [ ] Tests for quotas, TTL expiry (with an injectable clock) and duplicates. `make verify` passes.
 
+### Phase 6b — User decisions (2026-12-02), implement after Phase 6
+- [ ] **Default search mode is dense** for text queries in HTTP, gRPC, MCP `recall` and the SDK. `mode=hybrid|lexical` stays available. H3 stays recorded as not met; any later hybrid tuning (dense-weighted RRF, stop words) needs a fresh run of both suites before it can become the default again.
+- [ ] **With auth on, global `Stats` counters are admin-only.** Non-admin tokens still get the backend and profile fields (MCP `memory_stats` keeps working) plus counts for their own namespaces. Test it.
+- [ ] **The team namespace is `team/<name>` in both modes.** With auth off, `<name>` is `MEMORY_MCP_TEAM` (default `team`, giving `team/team`). Turning auth on with a matching token team then keeps team notes reachable. Assume existing V0.2 team notes are demo data: note the change in the README. Add a `memoryctl` move command only if the user asks.
+- [ ] **Security stays opt-in; the default just works.** No token file, no TLS, loopback only. The README gets a "Securing MemoryDB" section covering:
+  - when you need security;
+  - creating tokens (`memoryctl token add`);
+  - setting `MEMORY_AUTH_FILE`;
+  - scopes and read-only agents;
+  - TLS cert and key;
+  - listening beyond loopback;
+  - a clear statement that auth plus TLS are essential for distributed or production deployments.
+
 ### Phase 7 — Docs and final verification
 - [ ] README: search modes, rerank and recency, supersede, context, auth/tokens/scopes, quotas/TTL, and the long-memory evaluation results with their limits.
 - [ ] The full Verify block passes on a quiet machine. `make demo-mcp` is re-run with auth on (two tokens, project scope) and recorded in `docs/mcp-demo.md`.
@@ -162,6 +175,7 @@ make demo-mcp
 - [x] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
 - [x] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
 - [ ] Phase 6 — Quotas, TTL sweeper, duplicate detection
+- [ ] Phase 6b — User decisions: dense default, admin-only global stats, `team/<name>` in both modes, security docs
 - [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
 
 ### Status at loop stop (after 8daff76)
@@ -178,10 +192,8 @@ make demo-mcp
   - Phase 6 service wiring and tests (see "Next step" at the end of Notes), then `make verify`.
   - Phase 7: README; the full Verify block on a quiet machine; `make demo-mcp` with auth on (two tokens, project scope) recorded in `docs/mcp-demo.md`.
 - **Blockers:** none technical.
-- **Open user decisions:**
-  - Should text queries keep hybrid as the default? H3 was not met: on `fixtures/real`, hybrid R@10 is 0.848 vs 1.0 for dense.
-  - Confirm that global `Stats` stays open to any authenticated token.
-  - Confirm that the auth-off team namespace stays `MEMORY_MCP_TEAM` verbatim.
+- **User decisions (2026-12-02):** all three accepted; see Phase 6b. Security stays off by default with documentation on enabling it.
+  - Still open: should there be an explicit opt-out allowing non-loopback without auth/TLS (e.g. `MEMORY_ALLOW_INSECURE=1` plus a loud startup warning)? Until the user says so, keep the Phase 5 gate as is.
 - **Single best next step:** in `bindings/go/memory`, add `AppendOptions`/`AppendEx`, `Event.ExpiresAtMs`, `AppendResult.Duplicate`/`DuplicateOf`, `DeleteExpired` and `WriterUsage`, with binding tests. Then do the service wiring (clock, quotas → 429, sweep-before-search, sweeper goroutine), proto/HTTP/MCP (`ttl`, `duplicate`), and the SDK.
 
 ### Notes
