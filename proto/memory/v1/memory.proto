@@ -44,6 +44,9 @@ message Event {
   repeated Chunk chunks = 8;
   // Tokenizer version that produced token_count (precomputed mode).
   string tokenizer = 9;
+  // Event IDs in the same namespace this event replaces (newer fact): they
+  // stay stored but are hidden from search unless include_superseded.
+  repeated string supersedes = 10;
 }
 
 message AppendRequest {
@@ -88,6 +91,26 @@ message SearchRequest {
   // Lexical text to pair with a vector query (lexical/hybrid with a
   // precomputed vector). Ignored for text queries (the text is used).
   string query_text = 8;
+  // Also return events that newer events superseded.
+  bool include_superseded = 9;
+  // Recency: when > 0, score = relevance * 2^(-age_days / half_life_days),
+  // applied after fusion (and reranking), with created_at as the event time.
+  double recency_half_life_days = 10;
+  // Conversation context: up to this many preceding and following events
+  // (0..10) of each hit's conversation, returned as Hit.context.
+  uint32 context = 11;
+}
+
+// A neighbouring event returned as conversation context (not a hit).
+message ContextEvent {
+  string event_id = 1;
+  string role = 2;
+  int64 ordinal = 3;
+  int64 created_at_ms = 4;
+  // -n..-1 preceding the hit's event, 1..n following it.
+  int32 position = 5;
+  string text = 6;
+  string superseded_by = 7;
 }
 
 message Hit {
@@ -111,6 +134,12 @@ message Hit {
   uint32 lexical_rank = 14;
   float dense_score = 15;
   float lexical_score = 16;
+  // Event ID that superseded this one (only with include_superseded).
+  string superseded_by = 17;
+  // Score before the recency adjustment (equals score when recency is off).
+  float relevance = 18;
+  // Conversation context around this hit's event (when requested).
+  repeated ContextEvent context = 19;
 }
 
 message Timings {

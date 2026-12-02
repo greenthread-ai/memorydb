@@ -241,3 +241,45 @@ func TestSearchModes(t *testing.T) {
 		t.Fatal("ParseMode accepted fuzzy")
 	}
 }
+
+func TestSupersedeAndWindow(t *testing.T) {
+	db := openTest(t, BackendCPU)
+	mk := func(id string, ord int64, text string, seed int, sup ...string) Event {
+		b := []byte(text)
+		return Event{Namespace: "ns", EventID: id, ConversationID: "c", Ordinal: ord, Role: "user", Text: b, CreatedAtMs: ord,
+			Tokenizer: "t", ProfileID: "p1", Chunks: []Chunk{{0, uint32(len(b)), 2, vec(seed)}}, Supersedes: sup}
+	}
+	if _, err := db.Append([]Event{mk("a", 1, "prefers tea", 1), mk("b", 2, "meeting notes", 2), mk("c", 3, "prefers coffee", 3, "a")}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := db.Search(SearchRequest{Namespace: "ns", Mode: ModeLexical, Text: "prefers", TopK: 10})
+	if err != nil || len(r.Hits) != 1 || r.Hits[0].EventID != "c" {
+		t.Fatalf("superseded not hidden: %+v %v", r, err)
+	}
+	r, _ = db.Search(SearchRequest{Namespace: "ns", Mode: ModeLexical, Text: "prefers", TopK: 10, IncludeSuperseded: true})
+	if len(r.Hits) != 2 {
+		t.Fatalf("include_superseded: %+v", r.Hits)
+	}
+	for _, h := range r.Hits {
+		if (h.EventID == "a") != (h.SupersededBy == "c") {
+			t.Fatalf("superseded_by %+v", h)
+		}
+	}
+	if _, err := db.Append([]Event{mk("d", 4, "x", 4, "nope")}); StatusOf(err) != StatusNotFound {
+		t.Fatalf("unknown supersedes: %v", err)
+	}
+	w, err := db.ConversationWindow("ns", "b", 1, 1, false)
+	if err != nil || len(w) != 1 || w[0].EventID != "c" || w[0].Position != 1 || string(w[0].Text) != "prefers coffee" {
+		t.Fatalf("window (a hidden) %+v %v", w, err)
+	}
+	w, _ = db.ConversationWindow("ns", "b", 1, 1, true)
+	if len(w) != 2 || w[0].EventID != "a" || w[0].Position != -1 || w[0].SupersededBy != "c" {
+		t.Fatalf("window incl. superseded %+v", w)
+	}
+	if _, err := db.ConversationWindow("ns", "b", 11, 0, false); StatusOf(err) != StatusInvalid {
+		t.Fatal("window limit")
+	}
+	if _, err := db.ConversationWindow("ns", "zzz", 1, 1, false); StatusOf(err) != StatusNotFound {
+		t.Fatal("window not found")
+	}
+}

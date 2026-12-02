@@ -283,6 +283,85 @@ static void test_concurrent_mixed(void) {
     mem_close(db);
 }
 
+/* Conversation window: neighbours by (ordinal, insertion order) in the same
+ * namespace and conversation only; superseded neighbours skipped unless
+ * requested; exact text bytes. */
+static void put_ord(mem_db *db, const char *ns, const char *conv, const char *id, int64_t ord,
+                    const char *text, const char *const *sups, uint32_t nsup) {
+    float v[DIM];
+    axis((int)ord, v);
+    mem_chunk_input ch = {.byte_start = 0, .byte_end = (uint32_t)strlen(text), .token_count = 1, .vector = v};
+    mem_event_input e = {.namespace_ = ns, .event_id = id, .conversation_id = conv, .ordinal = ord,
+                         .role = ord % 2 ? "user" : "assistant", .text = (const uint8_t *)text,
+                         .text_len = strlen(text), .created_at_ms = 1000 + ord, .tokenizer = "t",
+                         .profile_id = "sup", .chunks = &ch, .chunk_count = 1, .supersedes = sups,
+                         .supersedes_count = nsup};
+    mem_append_result r;
+    mem_error err = {{0}};
+    CHECK(mem_append(db, &e, 1, &r, &err) == MEM_OK);
+}
+
+static void test_window(void) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/window.db", g_dir);
+    mem_db *db = open_db(path, MEM_BACKEND_CPU, 0);
+    char id[16], text[32];
+    for (int o = 1; o <= 6; o++) {
+        snprintf(id, sizeof id, "t%d", o);
+        snprintf(text, sizeof text, "turn %d caf\xc3\xa9", o);
+        put_ord(db, "ns", "conv", id, o, text, NULL, 0);
+    }
+    put_ord(db, "ns", "other", "o1", 3, "other conversation", NULL, 0);
+    put_ord(db, "ns2", "conv", "x1", 2, "other namespace", NULL, 0);
+    mem_context *c = NULL;
+    mem_error err = {{0}};
+    mem_status wst = mem_conversation_window(db, "ns", "t3", 2, 2, false, &c, &err);
+    if (wst != MEM_OK) fprintf(stderr, "  window: %s %s\n", mem_status_name(wst), err.message);
+    CHECK(wst == MEM_OK);
+    static const char *const want[] = {"t1", "t2", "t4", "t5"};
+    static const int pos[] = {-2, -1, 1, 2};
+    CHECK(c && c->count == 4);
+    for (uint32_t i = 0; c && i < c->count && i < 4; i++) {
+        CHECK(strcmp(c->events[i].event_id, want[i]) == 0 && c->events[i].position == pos[i]);
+        snprintf(text, sizeof text, "turn %lld caf\xc3\xa9", (long long)c->events[i].ordinal);
+        CHECK(c->events[i].text_len == strlen(text) && memcmp(c->events[i].text, text, strlen(text)) == 0);
+        CHECK(c->events[i].created_at_ms == 1000 + c->events[i].ordinal && c->events[i].superseded_by == NULL);
+    }
+    mem_free_context(c);
+    /* Edges: first and last turns; asymmetric windows. */
+    CHECK(mem_conversation_window(db, "ns", "t1", 3, 1, false, &c, &err) == MEM_OK && c->count == 1 &&
+          strcmp(c->events[0].event_id, "t2") == 0);
+    mem_free_context(c);
+    CHECK(mem_conversation_window(db, "ns", "t6", 10, 10, false, &c, &err) == MEM_OK && c->count == 5 &&
+          c->events[0].position == -5 && strcmp(c->events[4].event_id, "t5") == 0);
+    mem_free_context(c);
+    CHECK(mem_conversation_window(db, "ns", "t3", 0, 0, false, &c, &err) == MEM_OK && c->count == 0);
+    mem_free_context(c);
+    /* Superseded neighbour: t5 supersedes t2 -> skipped unless requested. */
+    const char *s2[] = {"t2"};
+    put_ord(db, "ns", "conv", "t7", 7, "turn 7 replaces 2", s2, 1);
+    CHECK(mem_conversation_window(db, "ns", "t3", 2, 0, false, &c, &err) == MEM_OK && c->count == 1 &&
+          strcmp(c->events[0].event_id, "t1") == 0);
+    mem_free_context(c);
+    CHECK(mem_conversation_window(db, "ns", "t3", 2, 0, true, &c, &err) == MEM_OK && c->count == 2 &&
+          strcmp(c->events[1].event_id, "t2") == 0 && c->events[1].superseded_by != NULL &&
+          strcmp(c->events[1].superseded_by, "t7") == 0);
+    mem_free_context(c);
+    /* Equal ordinals (MCP notes all use 0): insertion order breaks ties. */
+    put_ord(db, "ns", "notes", "n1", 0, "note one", NULL, 0);
+    put_ord(db, "ns", "notes", "n2", 0, "note two", NULL, 0);
+    put_ord(db, "ns", "notes", "n3", 0, "note three", NULL, 0);
+    CHECK(mem_conversation_window(db, "ns", "n2", 1, 1, false, &c, &err) == MEM_OK && c->count == 2 &&
+          strcmp(c->events[0].event_id, "n1") == 0 && strcmp(c->events[1].event_id, "n3") == 0);
+    mem_free_context(c);
+    /* Errors. */
+    CHECK(mem_conversation_window(db, "ns", "missing", 1, 1, false, &c, &err) == MEM_ERR_NOT_FOUND && c == NULL);
+    CHECK(mem_conversation_window(db, "ns2", "t3", 1, 1, false, &c, &err) == MEM_ERR_NOT_FOUND);
+    CHECK(mem_conversation_window(db, "ns", "t3", MEM_MAX_CONTEXT + 1, 0, false, &c, &err) == MEM_ERR_INVALID);
+    CHECK(mem_conversation_window(db, "ns", NULL, 1, 1, false, &c, &err) == MEM_ERR_INVALID);
+    mem_close(db);
+}
+
 int main(void) {
     snprintf(g_dir, sizeof g_dir, "%s/memdb-sup-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     if (mkdtemp(g_dir) == NULL) {
@@ -300,6 +379,7 @@ int main(void) {
     }
     test_compaction_and_publish_failure();
     test_concurrent_mixed();
+    test_window();
     printf("supersede: %d checks, %d failures\n", atomic_load(&g_checks), atomic_load(&g_failures));
     if (atomic_load(&g_failures) == 0) {
         char cmd[400];

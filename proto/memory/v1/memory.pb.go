@@ -110,7 +110,10 @@ type Event struct {
 	// chunks and embeds the text with the configured provider.
 	Chunks []*Chunk `protobuf:"bytes,8,rep,name=chunks,proto3" json:"chunks,omitempty"`
 	// Tokenizer version that produced token_count (precomputed mode).
-	Tokenizer     string `protobuf:"bytes,9,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
+	Tokenizer string `protobuf:"bytes,9,opt,name=tokenizer,proto3" json:"tokenizer,omitempty"`
+	// Event IDs in the same namespace this event replaces (newer fact): they
+	// stay stored but are hidden from search unless include_superseded.
+	Supersedes    []string `protobuf:"bytes,10,rep,name=supersedes,proto3" json:"supersedes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -206,6 +209,13 @@ func (x *Event) GetTokenizer() string {
 		return x.Tokenizer
 	}
 	return ""
+}
+
+func (x *Event) GetSupersedes() []string {
+	if x != nil {
+		return x.Supersedes
+	}
+	return nil
 }
 
 type AppendRequest struct {
@@ -458,7 +468,15 @@ type SearchRequest struct {
 	Mode string `protobuf:"bytes,7,opt,name=mode,proto3" json:"mode,omitempty"`
 	// Lexical text to pair with a vector query (lexical/hybrid with a
 	// precomputed vector). Ignored for text queries (the text is used).
-	QueryText     string `protobuf:"bytes,8,opt,name=query_text,json=queryText,proto3" json:"query_text,omitempty"`
+	QueryText string `protobuf:"bytes,8,opt,name=query_text,json=queryText,proto3" json:"query_text,omitempty"`
+	// Also return events that newer events superseded.
+	IncludeSuperseded bool `protobuf:"varint,9,opt,name=include_superseded,json=includeSuperseded,proto3" json:"include_superseded,omitempty"`
+	// Recency: when > 0, score = relevance * 2^(-age_days / half_life_days),
+	// applied after fusion (and reranking), with created_at as the event time.
+	RecencyHalfLifeDays float64 `protobuf:"fixed64,10,opt,name=recency_half_life_days,json=recencyHalfLifeDays,proto3" json:"recency_half_life_days,omitempty"`
+	// Conversation context: up to this many preceding and following events
+	// (0..10) of each hit's conversation, returned as Hit.context.
+	Context       uint32 `protobuf:"varint,11,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -560,6 +578,27 @@ func (x *SearchRequest) GetQueryText() string {
 	return ""
 }
 
+func (x *SearchRequest) GetIncludeSuperseded() bool {
+	if x != nil {
+		return x.IncludeSuperseded
+	}
+	return false
+}
+
+func (x *SearchRequest) GetRecencyHalfLifeDays() float64 {
+	if x != nil {
+		return x.RecencyHalfLifeDays
+	}
+	return 0
+}
+
+func (x *SearchRequest) GetContext() uint32 {
+	if x != nil {
+		return x.Context
+	}
+	return 0
+}
+
 type isSearchRequest_Query interface {
 	isSearchRequest_Query()
 }
@@ -577,6 +616,100 @@ type SearchRequest_Vector struct {
 func (*SearchRequest_Text) isSearchRequest_Query() {}
 
 func (*SearchRequest_Vector) isSearchRequest_Query() {}
+
+// A neighbouring event returned as conversation context (not a hit).
+type ContextEvent struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	EventId     string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Role        string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	Ordinal     int64                  `protobuf:"varint,3,opt,name=ordinal,proto3" json:"ordinal,omitempty"`
+	CreatedAtMs int64                  `protobuf:"varint,4,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
+	// -n..-1 preceding the hit's event, 1..n following it.
+	Position      int32  `protobuf:"varint,5,opt,name=position,proto3" json:"position,omitempty"`
+	Text          string `protobuf:"bytes,6,opt,name=text,proto3" json:"text,omitempty"`
+	SupersededBy  string `protobuf:"bytes,7,opt,name=superseded_by,json=supersededBy,proto3" json:"superseded_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContextEvent) Reset() {
+	*x = ContextEvent{}
+	mi := &file_memory_v1_memory_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContextEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContextEvent) ProtoMessage() {}
+
+func (x *ContextEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memory_v1_memory_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContextEvent.ProtoReflect.Descriptor instead.
+func (*ContextEvent) Descriptor() ([]byte, []int) {
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ContextEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ContextEvent) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ContextEvent) GetOrdinal() int64 {
+	if x != nil {
+		return x.Ordinal
+	}
+	return 0
+}
+
+func (x *ContextEvent) GetCreatedAtMs() int64 {
+	if x != nil {
+		return x.CreatedAtMs
+	}
+	return 0
+}
+
+func (x *ContextEvent) GetPosition() int32 {
+	if x != nil {
+		return x.Position
+	}
+	return 0
+}
+
+func (x *ContextEvent) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *ContextEvent) GetSupersededBy() string {
+	if x != nil {
+		return x.SupersededBy
+	}
+	return ""
+}
 
 type Hit struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -596,17 +729,23 @@ type Hit struct {
 	// lexical: -bm25 (higher is better); hybrid: reciprocal-rank-fusion score.
 	Score float32 `protobuf:"fixed32,12,opt,name=score,proto3" json:"score,omitempty"`
 	// 1-based rank in the dense / lexical candidate lists (0 = absent).
-	DenseRank     uint32  `protobuf:"varint,13,opt,name=dense_rank,json=denseRank,proto3" json:"dense_rank,omitempty"`
-	LexicalRank   uint32  `protobuf:"varint,14,opt,name=lexical_rank,json=lexicalRank,proto3" json:"lexical_rank,omitempty"`
-	DenseScore    float32 `protobuf:"fixed32,15,opt,name=dense_score,json=denseScore,proto3" json:"dense_score,omitempty"`
-	LexicalScore  float32 `protobuf:"fixed32,16,opt,name=lexical_score,json=lexicalScore,proto3" json:"lexical_score,omitempty"`
+	DenseRank    uint32  `protobuf:"varint,13,opt,name=dense_rank,json=denseRank,proto3" json:"dense_rank,omitempty"`
+	LexicalRank  uint32  `protobuf:"varint,14,opt,name=lexical_rank,json=lexicalRank,proto3" json:"lexical_rank,omitempty"`
+	DenseScore   float32 `protobuf:"fixed32,15,opt,name=dense_score,json=denseScore,proto3" json:"dense_score,omitempty"`
+	LexicalScore float32 `protobuf:"fixed32,16,opt,name=lexical_score,json=lexicalScore,proto3" json:"lexical_score,omitempty"`
+	// Event ID that superseded this one (only with include_superseded).
+	SupersededBy string `protobuf:"bytes,17,opt,name=superseded_by,json=supersededBy,proto3" json:"superseded_by,omitempty"`
+	// Score before the recency adjustment (equals score when recency is off).
+	Relevance float32 `protobuf:"fixed32,18,opt,name=relevance,proto3" json:"relevance,omitempty"`
+	// Conversation context around this hit's event (when requested).
+	Context       []*ContextEvent `protobuf:"bytes,19,rep,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Hit) Reset() {
 	*x = Hit{}
-	mi := &file_memory_v1_memory_proto_msgTypes[7]
+	mi := &file_memory_v1_memory_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -618,7 +757,7 @@ func (x *Hit) String() string {
 func (*Hit) ProtoMessage() {}
 
 func (x *Hit) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[7]
+	mi := &file_memory_v1_memory_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -631,7 +770,7 @@ func (x *Hit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hit.ProtoReflect.Descriptor instead.
 func (*Hit) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{7}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Hit) GetChunkId() int64 {
@@ -746,6 +885,27 @@ func (x *Hit) GetLexicalScore() float32 {
 	return 0
 }
 
+func (x *Hit) GetSupersededBy() string {
+	if x != nil {
+		return x.SupersededBy
+	}
+	return ""
+}
+
+func (x *Hit) GetRelevance() float32 {
+	if x != nil {
+		return x.Relevance
+	}
+	return 0
+}
+
+func (x *Hit) GetContext() []*ContextEvent {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
 type Timings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TotalNs       uint64                 `protobuf:"varint,1,opt,name=total_ns,json=totalNs,proto3" json:"total_ns,omitempty"`
@@ -766,7 +926,7 @@ type Timings struct {
 
 func (x *Timings) Reset() {
 	*x = Timings{}
-	mi := &file_memory_v1_memory_proto_msgTypes[8]
+	mi := &file_memory_v1_memory_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -778,7 +938,7 @@ func (x *Timings) String() string {
 func (*Timings) ProtoMessage() {}
 
 func (x *Timings) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[8]
+	mi := &file_memory_v1_memory_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -791,7 +951,7 @@ func (x *Timings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Timings.ProtoReflect.Descriptor instead.
 func (*Timings) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{8}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Timings) GetTotalNs() uint64 {
@@ -894,7 +1054,7 @@ type SearchResponse struct {
 
 func (x *SearchResponse) Reset() {
 	*x = SearchResponse{}
-	mi := &file_memory_v1_memory_proto_msgTypes[9]
+	mi := &file_memory_v1_memory_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -906,7 +1066,7 @@ func (x *SearchResponse) String() string {
 func (*SearchResponse) ProtoMessage() {}
 
 func (x *SearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[9]
+	mi := &file_memory_v1_memory_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -919,7 +1079,7 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{9}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SearchResponse) GetMode() string {
@@ -975,7 +1135,7 @@ type DeleteEventRequest struct {
 
 func (x *DeleteEventRequest) Reset() {
 	*x = DeleteEventRequest{}
-	mi := &file_memory_v1_memory_proto_msgTypes[10]
+	mi := &file_memory_v1_memory_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -987,7 +1147,7 @@ func (x *DeleteEventRequest) String() string {
 func (*DeleteEventRequest) ProtoMessage() {}
 
 func (x *DeleteEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[10]
+	mi := &file_memory_v1_memory_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1000,7 +1160,7 @@ func (x *DeleteEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteEventRequest.ProtoReflect.Descriptor instead.
 func (*DeleteEventRequest) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{10}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DeleteEventRequest) GetRequestId() string {
@@ -1032,7 +1192,7 @@ type DeleteEventResponse struct {
 
 func (x *DeleteEventResponse) Reset() {
 	*x = DeleteEventResponse{}
-	mi := &file_memory_v1_memory_proto_msgTypes[11]
+	mi := &file_memory_v1_memory_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1044,7 +1204,7 @@ func (x *DeleteEventResponse) String() string {
 func (*DeleteEventResponse) ProtoMessage() {}
 
 func (x *DeleteEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[11]
+	mi := &file_memory_v1_memory_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1057,7 +1217,7 @@ func (x *DeleteEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteEventResponse.ProtoReflect.Descriptor instead.
 func (*DeleteEventResponse) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{11}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{12}
 }
 
 type StatsRequest struct {
@@ -1068,7 +1228,7 @@ type StatsRequest struct {
 
 func (x *StatsRequest) Reset() {
 	*x = StatsRequest{}
-	mi := &file_memory_v1_memory_proto_msgTypes[12]
+	mi := &file_memory_v1_memory_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1080,7 +1240,7 @@ func (x *StatsRequest) String() string {
 func (*StatsRequest) ProtoMessage() {}
 
 func (x *StatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[12]
+	mi := &file_memory_v1_memory_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1093,7 +1253,7 @@ func (x *StatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatsRequest.ProtoReflect.Descriptor instead.
 func (*StatsRequest) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{12}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{13}
 }
 
 type StatsResponse struct {
@@ -1130,7 +1290,7 @@ type StatsResponse struct {
 
 func (x *StatsResponse) Reset() {
 	*x = StatsResponse{}
-	mi := &file_memory_v1_memory_proto_msgTypes[13]
+	mi := &file_memory_v1_memory_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1142,7 +1302,7 @@ func (x *StatsResponse) String() string {
 func (*StatsResponse) ProtoMessage() {}
 
 func (x *StatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[13]
+	mi := &file_memory_v1_memory_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1155,7 +1315,7 @@ func (x *StatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatsResponse.ProtoReflect.Descriptor instead.
 func (*StatsResponse) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{13}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StatsResponse) GetEvents() uint64 {
@@ -1349,7 +1509,7 @@ type BackupRequest struct {
 
 func (x *BackupRequest) Reset() {
 	*x = BackupRequest{}
-	mi := &file_memory_v1_memory_proto_msgTypes[14]
+	mi := &file_memory_v1_memory_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1361,7 +1521,7 @@ func (x *BackupRequest) String() string {
 func (*BackupRequest) ProtoMessage() {}
 
 func (x *BackupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[14]
+	mi := &file_memory_v1_memory_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1374,7 +1534,7 @@ func (x *BackupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupRequest.ProtoReflect.Descriptor instead.
 func (*BackupRequest) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{14}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *BackupRequest) GetRequestId() string {
@@ -1394,7 +1554,7 @@ type BackupResponse struct {
 
 func (x *BackupResponse) Reset() {
 	*x = BackupResponse{}
-	mi := &file_memory_v1_memory_proto_msgTypes[15]
+	mi := &file_memory_v1_memory_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1566,7 @@ func (x *BackupResponse) String() string {
 func (*BackupResponse) ProtoMessage() {}
 
 func (x *BackupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[15]
+	mi := &file_memory_v1_memory_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1579,7 @@ func (x *BackupResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupResponse.ProtoReflect.Descriptor instead.
 func (*BackupResponse) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{15}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *BackupResponse) GetFileName() string {
@@ -1441,7 +1601,7 @@ type EventRecord struct {
 
 func (x *EventRecord) Reset() {
 	*x = EventRecord{}
-	mi := &file_memory_v1_memory_proto_msgTypes[16]
+	mi := &file_memory_v1_memory_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1453,7 +1613,7 @@ func (x *EventRecord) String() string {
 func (*EventRecord) ProtoMessage() {}
 
 func (x *EventRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_memory_v1_memory_proto_msgTypes[16]
+	mi := &file_memory_v1_memory_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1466,7 +1626,7 @@ func (x *EventRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRecord.ProtoReflect.Descriptor instead.
 func (*EventRecord) Descriptor() ([]byte, []int) {
-	return file_memory_v1_memory_proto_rawDescGZIP(), []int{16}
+	return file_memory_v1_memory_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EventRecord) GetNamespace() string {
@@ -1501,7 +1661,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\bbyte_end\x18\x02 \x01(\rR\abyteEnd\x12\x1f\n" +
 	"\vtoken_count\x18\x03 \x01(\rR\n" +
 	"tokenCount\x12\x16\n" +
-	"\x06vector\x18\x04 \x03(\x02R\x06vector\"\xb5\x02\n" +
+	"\x06vector\x18\x04 \x03(\x02R\x06vector\"\xd5\x02\n" +
 	"\x05Event\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12'\n" +
 	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\x12\x18\n" +
@@ -1511,7 +1671,11 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\rcreated_at_ms\x18\x06 \x01(\x03H\x00R\vcreatedAtMs\x88\x01\x01\x12#\n" +
 	"\rmetadata_json\x18\a \x01(\tR\fmetadataJson\x12(\n" +
 	"\x06chunks\x18\b \x03(\v2\x10.memory.v1.ChunkR\x06chunks\x12\x1c\n" +
-	"\ttokenizer\x18\t \x01(\tR\ttokenizerB\x10\n" +
+	"\ttokenizer\x18\t \x01(\tR\ttokenizer\x12\x1e\n" +
+	"\n" +
+	"supersedes\x18\n" +
+	" \x03(\tR\n" +
+	"supersedesB\x10\n" +
 	"\x0e_created_at_ms\"\x95\x01\n" +
 	"\rAppendRequest\x12\x1d\n" +
 	"\n" +
@@ -1530,7 +1694,7 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"profile_id\x18\x02 \x01(\tR\tprofileId\" \n" +
 	"\x06Vector\x12\x16\n" +
-	"\x06values\x18\x01 \x03(\x02R\x06values\"\xa2\x02\n" +
+	"\x06values\x18\x01 \x03(\x02R\x06values\"\xa0\x03\n" +
 	"\rSearchRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
@@ -1541,9 +1705,21 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\x05top_k\x18\x06 \x01(\rR\x04topK\x12\x12\n" +
 	"\x04mode\x18\a \x01(\tR\x04mode\x12\x1d\n" +
 	"\n" +
-	"query_text\x18\b \x01(\tR\tqueryTextB\a\n" +
+	"query_text\x18\b \x01(\tR\tqueryText\x12-\n" +
+	"\x12include_superseded\x18\t \x01(\bR\x11includeSuperseded\x123\n" +
+	"\x16recency_half_life_days\x18\n" +
+	" \x01(\x01R\x13recencyHalfLifeDays\x12\x18\n" +
+	"\acontext\x18\v \x01(\rR\acontextB\a\n" +
 	"\x05queryB\x12\n" +
-	"\x10_conversation_id\"\xdb\x03\n" +
+	"\x10_conversation_id\"\xd0\x01\n" +
+	"\fContextEvent\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\x12\x18\n" +
+	"\aordinal\x18\x03 \x01(\x03R\aordinal\x12\"\n" +
+	"\rcreated_at_ms\x18\x04 \x01(\x03R\vcreatedAtMs\x12\x1a\n" +
+	"\bposition\x18\x05 \x01(\x05R\bposition\x12\x12\n" +
+	"\x04text\x18\x06 \x01(\tR\x04text\x12#\n" +
+	"\rsuperseded_by\x18\a \x01(\tR\fsupersededBy\"\xd1\x04\n" +
 	"\x03Hit\x12\x19\n" +
 	"\bchunk_id\x18\x01 \x01(\x03R\achunkId\x12\x19\n" +
 	"\bevent_pk\x18\x02 \x01(\x03R\aeventPk\x12\x19\n" +
@@ -1564,7 +1740,10 @@ const file_memory_v1_memory_proto_rawDesc = "" +
 	"\flexical_rank\x18\x0e \x01(\rR\vlexicalRank\x12\x1f\n" +
 	"\vdense_score\x18\x0f \x01(\x02R\n" +
 	"denseScore\x12#\n" +
-	"\rlexical_score\x18\x10 \x01(\x02R\flexicalScore\"\xdd\x02\n" +
+	"\rlexical_score\x18\x10 \x01(\x02R\flexicalScore\x12#\n" +
+	"\rsuperseded_by\x18\x11 \x01(\tR\fsupersededBy\x12\x1c\n" +
+	"\trelevance\x18\x12 \x01(\x02R\trelevance\x121\n" +
+	"\acontext\x18\x13 \x03(\v2\x17.memory.v1.ContextEventR\acontext\"\xdd\x02\n" +
 	"\aTimings\x12\x19\n" +
 	"\btotal_ns\x18\x01 \x01(\x04R\atotalNs\x12\x19\n" +
 	"\bembed_ns\x18\x02 \x01(\x04R\aembedNs\x12\x1b\n" +
@@ -1662,7 +1841,7 @@ func file_memory_v1_memory_proto_rawDescGZIP() []byte {
 	return file_memory_v1_memory_proto_rawDescData
 }
 
-var file_memory_v1_memory_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_memory_v1_memory_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_memory_v1_memory_proto_goTypes = []any{
 	(*Chunk)(nil),               // 0: memory.v1.Chunk
 	(*Event)(nil),               // 1: memory.v1.Event
@@ -1671,40 +1850,42 @@ var file_memory_v1_memory_proto_goTypes = []any{
 	(*AppendResponse)(nil),      // 4: memory.v1.AppendResponse
 	(*Vector)(nil),              // 5: memory.v1.Vector
 	(*SearchRequest)(nil),       // 6: memory.v1.SearchRequest
-	(*Hit)(nil),                 // 7: memory.v1.Hit
-	(*Timings)(nil),             // 8: memory.v1.Timings
-	(*SearchResponse)(nil),      // 9: memory.v1.SearchResponse
-	(*DeleteEventRequest)(nil),  // 10: memory.v1.DeleteEventRequest
-	(*DeleteEventResponse)(nil), // 11: memory.v1.DeleteEventResponse
-	(*StatsRequest)(nil),        // 12: memory.v1.StatsRequest
-	(*StatsResponse)(nil),       // 13: memory.v1.StatsResponse
-	(*BackupRequest)(nil),       // 14: memory.v1.BackupRequest
-	(*BackupResponse)(nil),      // 15: memory.v1.BackupResponse
-	(*EventRecord)(nil),         // 16: memory.v1.EventRecord
+	(*ContextEvent)(nil),        // 7: memory.v1.ContextEvent
+	(*Hit)(nil),                 // 8: memory.v1.Hit
+	(*Timings)(nil),             // 9: memory.v1.Timings
+	(*SearchResponse)(nil),      // 10: memory.v1.SearchResponse
+	(*DeleteEventRequest)(nil),  // 11: memory.v1.DeleteEventRequest
+	(*DeleteEventResponse)(nil), // 12: memory.v1.DeleteEventResponse
+	(*StatsRequest)(nil),        // 13: memory.v1.StatsRequest
+	(*StatsResponse)(nil),       // 14: memory.v1.StatsResponse
+	(*BackupRequest)(nil),       // 15: memory.v1.BackupRequest
+	(*BackupResponse)(nil),      // 16: memory.v1.BackupResponse
+	(*EventRecord)(nil),         // 17: memory.v1.EventRecord
 }
 var file_memory_v1_memory_proto_depIdxs = []int32{
 	0,  // 0: memory.v1.Event.chunks:type_name -> memory.v1.Chunk
 	1,  // 1: memory.v1.AppendRequest.events:type_name -> memory.v1.Event
 	3,  // 2: memory.v1.AppendResponse.results:type_name -> memory.v1.AppendResult
 	5,  // 3: memory.v1.SearchRequest.vector:type_name -> memory.v1.Vector
-	7,  // 4: memory.v1.SearchResponse.hits:type_name -> memory.v1.Hit
-	8,  // 5: memory.v1.SearchResponse.timings:type_name -> memory.v1.Timings
-	1,  // 6: memory.v1.EventRecord.event:type_name -> memory.v1.Event
-	2,  // 7: memory.v1.MemoryService.Append:input_type -> memory.v1.AppendRequest
-	6,  // 8: memory.v1.MemoryService.Search:input_type -> memory.v1.SearchRequest
-	10, // 9: memory.v1.MemoryService.DeleteEvent:input_type -> memory.v1.DeleteEventRequest
-	12, // 10: memory.v1.MemoryService.Stats:input_type -> memory.v1.StatsRequest
-	14, // 11: memory.v1.MemoryService.Backup:input_type -> memory.v1.BackupRequest
-	4,  // 12: memory.v1.MemoryService.Append:output_type -> memory.v1.AppendResponse
-	9,  // 13: memory.v1.MemoryService.Search:output_type -> memory.v1.SearchResponse
-	11, // 14: memory.v1.MemoryService.DeleteEvent:output_type -> memory.v1.DeleteEventResponse
-	13, // 15: memory.v1.MemoryService.Stats:output_type -> memory.v1.StatsResponse
-	15, // 16: memory.v1.MemoryService.Backup:output_type -> memory.v1.BackupResponse
-	12, // [12:17] is the sub-list for method output_type
-	7,  // [7:12] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	7,  // 4: memory.v1.Hit.context:type_name -> memory.v1.ContextEvent
+	8,  // 5: memory.v1.SearchResponse.hits:type_name -> memory.v1.Hit
+	9,  // 6: memory.v1.SearchResponse.timings:type_name -> memory.v1.Timings
+	1,  // 7: memory.v1.EventRecord.event:type_name -> memory.v1.Event
+	2,  // 8: memory.v1.MemoryService.Append:input_type -> memory.v1.AppendRequest
+	6,  // 9: memory.v1.MemoryService.Search:input_type -> memory.v1.SearchRequest
+	11, // 10: memory.v1.MemoryService.DeleteEvent:input_type -> memory.v1.DeleteEventRequest
+	13, // 11: memory.v1.MemoryService.Stats:input_type -> memory.v1.StatsRequest
+	15, // 12: memory.v1.MemoryService.Backup:input_type -> memory.v1.BackupRequest
+	4,  // 13: memory.v1.MemoryService.Append:output_type -> memory.v1.AppendResponse
+	10, // 14: memory.v1.MemoryService.Search:output_type -> memory.v1.SearchResponse
+	12, // 15: memory.v1.MemoryService.DeleteEvent:output_type -> memory.v1.DeleteEventResponse
+	14, // 16: memory.v1.MemoryService.Stats:output_type -> memory.v1.StatsResponse
+	16, // 17: memory.v1.MemoryService.Backup:output_type -> memory.v1.BackupResponse
+	13, // [13:18] is the sub-list for method output_type
+	8,  // [8:13] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_memory_v1_memory_proto_init() }
@@ -1723,7 +1904,7 @@ func file_memory_v1_memory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memory_v1_memory_proto_rawDesc), len(file_memory_v1_memory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

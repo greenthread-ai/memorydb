@@ -63,6 +63,34 @@ func TestGRPC(t *testing.T) {
 	if _, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 1, Mode: "fuzzy", Query: &pb.SearchRequest_Text{Text: "hi"}}); codeOf(err) != codes.InvalidArgument {
 		t.Errorf("bad mode: %v", err)
 	}
+	// Phase 2 over gRPC: supersede, include_superseded, context, recency.
+	created2 := int64(6)
+	ev3 := &pb.Event{EventId: "e3", ConversationId: "c", Ordinal: 2, Role: "user", Text: "hello again", CreatedAtMs: &created2,
+		Supersedes: []string{"e1"}, Chunks: []*pb.Chunk{{ByteStart: 0, ByteEnd: 5, TokenCount: 1, Vector: []float32{1, 0.1, 0, 0}}}}
+	if _, err := c.Append(ctx, &pb.AppendRequest{Namespace: "ns", Events: []*pb.Event{ev3}}); err != nil {
+		t.Fatal(err)
+	}
+	vq := &pb.SearchRequest_Vector{Vector: &pb.Vector{Values: []float32{1, 0, 0, 0}}}
+	sr2, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 5, Query: vq})
+	if err != nil || len(sr2.Hits) != 1 || sr2.Hits[0].EventId != "e3" {
+		t.Fatalf("grpc supersede hides e1: %v %v", sr2, err)
+	}
+	sr3, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 5, Query: vq, IncludeSuperseded: true, Context: 1,
+		RecencyHalfLifeDays: 7})
+	if err != nil || len(sr3.Hits) != 2 {
+		t.Fatalf("grpc include_superseded: %v %v", sr3, err)
+	}
+	for _, h := range sr3.Hits {
+		if h.EventId == "e1" && (h.SupersededBy != "e3" || len(h.Context) != 1 || h.Context[0].EventId != "e3") {
+			t.Fatalf("grpc e1 hit: %v", h)
+		}
+	}
+	if _, err := c.Search(ctx, &pb.SearchRequest{Namespace: "ns", TopK: 1, Query: vq, Context: 11}); codeOf(err) != codes.InvalidArgument {
+		t.Errorf("context limit: %v", err)
+	}
+	if _, err := c.DeleteEvent(ctx, &pb.DeleteEventRequest{Namespace: "ns", EventId: "e3"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.DeleteEvent(ctx, &pb.DeleteEventRequest{Namespace: "ns", EventId: "nope"}); codeOf(err) != codes.NotFound {
 		t.Errorf("not found: %v", err)
 	}
@@ -70,7 +98,7 @@ func TestGRPC(t *testing.T) {
 		t.Errorf("backup disabled: %v", err)
 	}
 	st, err := c.Stats(ctx, &pb.StatsRequest{})
-	if err != nil || st.Events != 1 || st.AbiVersion != 6 {
+	if err != nil || st.Events != 1 || st.AbiVersion != 7 {
 		t.Fatalf("stats %v %v", st, err)
 	}
 	if _, err := c.DeleteEvent(ctx, &pb.DeleteEventRequest{Namespace: "ns", EventId: "e1"}); err != nil {

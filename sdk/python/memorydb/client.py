@@ -36,7 +36,7 @@ from typing import Any, Iterable, Sequence
 
 from .errors import ConnectionFailed, MemoryDBError, error_for
 
-__all__ = ["MemoryClient", "Chunk", "Hit", "RecallResult", "RememberResult", "Event", "chunk"]
+__all__ = ["MemoryClient", "Chunk", "ContextEvent", "Hit", "RecallResult", "RememberResult", "Event", "chunk"]
 
 
 @dataclass(frozen=True)
@@ -83,6 +83,7 @@ class Event:
     metadata: dict[str, Any] | None = None
     chunks: Sequence[Chunk] | None = None
     tokenizer: str | None = None
+    supersedes: Sequence[str] | None = None
 
     def to_json(self, now_ms: int) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -98,6 +99,8 @@ class Event:
         if self.chunks:
             d["chunks"] = [c.to_json() for c in self.chunks]
             d["tokenizer"] = self.tokenizer or "external"
+        if self.supersedes:
+            d["supersedes"] = list(self.supersedes)
         return d
 
 
@@ -107,6 +110,19 @@ class RememberResult:
     event_pk: int
     chunk_ids: list[int]
     replayed: bool
+
+
+@dataclass(frozen=True)
+class ContextEvent:
+    """A neighbouring event of a hit's conversation (position < 0 before, > 0 after)."""
+
+    event_id: str
+    role: str
+    ordinal: int
+    created_at_ms: int
+    position: int
+    text: str
+    superseded_by: str = ""
 
 
 @dataclass(frozen=True)
@@ -126,6 +142,9 @@ class Hit:
     lexical_rank: int = 0    # 1-based rank in the lexical candidates (0 = absent)
     dense_score: float = 0.0
     lexical_score: float = 0.0
+    superseded_by: str = ""     # event_id that replaced this one (include_superseded only)
+    relevance: float = 0.0      # score before the recency adjustment
+    context: tuple[ContextEvent, ...] = ()
 
 
 @dataclass
@@ -213,10 +232,14 @@ class MemoryClient:
     def remember(self, namespace: str, event_id: str, text: str, *, conversation_id: str = "default",
                  role: str = "user", ordinal: int = 0, created_at_ms: int | None = None,
                  metadata: dict[str, Any] | None = None, chunks: Sequence[Chunk] | None = None,
-                 tokenizer: str | None = None, profile_id: str | None = None) -> RememberResult:
+                 tokenizer: str | None = None, profile_id: str | None = None,
+                 supersedes: Sequence[str] | None = None) -> RememberResult:
         """Stores one raw event. Without ``chunks`` the server chunks and embeds the text
-        (requires a configured embedding provider). Idempotent for identical retries."""
-        ev = Event(event_id, text, conversation_id, role, ordinal, created_at_ms, metadata, chunks, tokenizer)
+        (requires a configured embedding provider). Idempotent for identical retries.
+        ``supersedes`` lists event IDs (same namespace) this event replaces; they are
+        hidden from recall unless ``include_superseded=True``."""
+        ev = Event(event_id, text, conversation_id, role, ordinal, created_at_ms, metadata, chunks, tokenizer,
+                   supersedes)
         return self.remember_many(namespace, [ev], profile_id=profile_id)[0]
 
     def remember_many(self, namespace: str, events: Iterable[Event], *,
@@ -232,13 +255,18 @@ class MemoryClient:
 
     def recall(self, namespace: str, *, text: str | None = None, vector: Sequence[float] | None = None,
                k: int = 10, conversation_id: str | None = None, mode: str | None = None,
-               query_text: str | None = None) -> RecallResult:
+               query_text: str | None = None, include_superseded: bool = False,
+               recency_half_life_days: float = 0.0, context: int = 0) -> RecallResult:
         """Exact top-k search within ``namespace``.
 
         ``mode``: ``"hybrid"`` (default for text: meaning + exact words, fused by rank),
         ``"dense"`` (meaning; default for vector queries) or ``"lexical"`` (BM25 over the
         exact text; needs no embedding provider). With ``vector=``, pass ``query_text=``
         to use lexical or hybrid ranking alongside the precomputed vector.
+
+        ``recency_half_life_days`` > 0 multiplies relevance by 2^(-age/half-life);
+        ``context`` (0-10) adds that many neighbouring events before and after each
+        hit (``Hit.context``); ``include_superseded`` also returns replaced events.
         """
         if (text is None) == (vector is None):
             raise ValueError("pass exactly one of text= or vector=")
@@ -249,6 +277,12 @@ class MemoryClient:
             body["conversation_id"] = conversation_id
         if mode is not None:
             body["mode"] = mode
+        if include_superseded:
+            body["include_superseded"] = True
+        if recency_half_life_days:
+            body["recency_half_life_days"] = float(recency_half_life_days)
+        if context:
+            body["context"] = int(context)
         if text is not None:
             body["text"] = text
         else:
@@ -261,7 +295,12 @@ class MemoryClient:
                     _i(h.get("created_at_ms")), int(h.get("byte_start", 0)), int(h.get("byte_end", 0)),
                     h.get("text", ""), float(h.get("score", 0.0)), int(h.get("dense_rank", 0)),
                     int(h.get("lexical_rank", 0)), float(h.get("dense_score", 0.0)),
-                    float(h.get("lexical_score", 0.0))) for h in out.get("hits", [])]
+                    float(h.get("lexical_score", 0.0)), h.get("superseded_by", ""),
+                    float(h.get("relevance", h.get("score", 0.0))),
+                    tuple(ContextEvent(c.get("event_id", ""), c.get("role", ""), _i(c.get("ordinal")),
+                                       _i(c.get("created_at_ms")), int(c.get("position", 0)), c.get("text", ""),
+                                       c.get("superseded_by", "")) for c in h.get("context", [])))
+                for h in out.get("hits", [])]
         timings = {k2: _i(v) for k2, v in (out.get("timings") or {}).items()}
         return RecallResult(hits, out.get("backend", ""), out.get("profile_id", ""), _i(out.get("eligible")), timings,
                             out.get("mode", ""))

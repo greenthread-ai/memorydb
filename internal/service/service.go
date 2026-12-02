@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -204,6 +206,15 @@ func (s *Service) Append(ctx context.Context, req *pb.AppendRequest) (resp *pb.A
 		if m := e.GetMetadataJson(); m != "" {
 			ev.Metadata = []byte(m)
 		}
+		if len(e.GetSupersedes()) > memory.MaxSupersedes {
+			return nil, errf(KindInvalid, "event %d: at most %d supersedes", i, memory.MaxSupersedes)
+		}
+		for _, id := range e.GetSupersedes() {
+			if err := checkID("supersedes", id); err != nil {
+				return nil, errf(KindInvalid, "event %d: %v", i, err.(*Error).Msg)
+			}
+		}
+		ev.Supersedes = e.GetSupersedes()
 		if len(e.GetChunks()) > memory.MaxChunksPerEvent {
 			return nil, errf(KindInvalid, "event %d: too many chunks", i)
 		}
@@ -365,6 +376,18 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 	if mode == memory.ModeDense {
 		text = ""
 	}
+	halfLife := req.GetRecencyHalfLifeDays()
+	if halfLife < 0 || halfLife != halfLife || halfLife > 1e6 {
+		return nil, errf(KindInvalid, "recency_half_life_days must be in 0..1e6")
+	}
+	if req.GetContext() > uint32(memory.MaxContext) {
+		return nil, errf(KindInvalid, "context must be in 0..%d", memory.MaxContext)
+	}
+	k := int(req.GetTopK())
+	fetch := k
+	if halfLife > 0 { // over-fetch so recency can reorder beyond the top k
+		fetch = min(memory.MaxTopK, max(k*5, 50))
+	}
 	release, err := s.admit(ctx)
 	if err != nil {
 		return nil, err
@@ -375,7 +398,7 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 	}
 	n0 := time.Now()
 	r, err := s.db.Search(memory.SearchRequest{Namespace: req.GetNamespace(), ConversationID: req.GetConversationId(),
-		Mode: mode, Query: q, Text: text, TopK: int(req.GetTopK())})
+		Mode: mode, Query: q, Text: text, TopK: fetch, IncludeSuperseded: req.GetIncludeSuperseded()})
 	if err != nil {
 		return nil, err
 	}
@@ -391,10 +414,54 @@ func (s *Service) Search(ctx context.Context, req *pb.SearchRequest) (resp *pb.S
 		out.Hits = append(out.Hits, &pb.Hit{ChunkId: h.ChunkID, EventPk: h.EventPK, EventId: h.EventID,
 			Namespace: h.Namespace, ConversationId: h.ConversationID, Role: h.Role, Ordinal: h.Ordinal,
 			CreatedAtMs: h.CreatedAtMs, ByteStart: h.ByteStart, ByteEnd: h.ByteEnd, Text: string(h.Span), Score: h.Score,
-			DenseRank: h.DenseRank, LexicalRank: h.LexicalRank, DenseScore: h.DenseScore, LexicalScore: h.LexicalScore})
+			DenseRank: h.DenseRank, LexicalRank: h.LexicalRank, DenseScore: h.DenseScore, LexicalScore: h.LexicalScore,
+			SupersededBy: h.SupersededBy, Relevance: h.Score})
+	}
+	if halfLife > 0 {
+		applyRecency(out.Hits, halfLife, s.now())
+	}
+	if len(out.Hits) > k {
+		out.Hits = out.Hits[:k]
+	}
+	if n := int(req.GetContext()); n > 0 {
+		windows := map[string][]*pb.ContextEvent{}
+		for _, h := range out.Hits {
+			w, ok := windows[h.EventId]
+			if !ok {
+				evs, err := s.db.ConversationWindow(req.GetNamespace(), h.EventId, n, n, req.GetIncludeSuperseded())
+				if err != nil && memory.StatusOf(err) != memory.StatusNotFound { // deleted concurrently: no context
+					return nil, err
+				}
+				for _, e := range evs {
+					w = append(w, &pb.ContextEvent{EventId: e.EventID, Role: e.Role, Ordinal: e.Ordinal,
+						CreatedAtMs: e.CreatedAtMs, Position: e.Position, Text: string(e.Text), SupersededBy: e.SupersededBy})
+				}
+				windows[h.EventId] = w
+			}
+			h.Context = w
+		}
 	}
 	out.Timings.TotalNs = uint64(time.Since(start))
 	return out, nil
+}
+
+// applyRecency rescales each hit's relevance by 2^(-age/half-life) using the
+// event's created_at, then re-sorts (score desc, chunk id asc).
+func applyRecency(hits []*pb.Hit, halfLifeDays float64, now time.Time) {
+	nowMs := now.UnixMilli()
+	for _, h := range hits {
+		ageDays := float64(nowMs-h.CreatedAtMs) / 86400000
+		if ageDays < 0 {
+			ageDays = 0 // future timestamps get no boost
+		}
+		h.Score = float32(float64(h.Relevance) * math.Exp2(-ageDays/halfLifeDays))
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].Score != hits[j].Score {
+			return hits[i].Score > hits[j].Score
+		}
+		return hits[i].ChunkId < hits[j].ChunkId
+	})
 }
 
 // searchMode resolves the requested mode against the query shape: text

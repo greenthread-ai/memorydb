@@ -114,6 +114,31 @@ class LiveServerTest(unittest.TestCase):
         with self.assertRaises(Unavailable):  # text defaults to hybrid; this server has no embedder
             MemoryClient(self.srv.url, retries=0).recall("modes", text="QX-4417")
 
+    def test_supersede_recency_context(self) -> None:
+        now = 1_800_000_000_000
+        day = 86_400_000
+        old = self.mem.remember("p2", "old", "deploy on monday", conversation_id="ops", ordinal=1,
+                                created_at_ms=now - 300 * day, chunks=[chunk("deploy on monday", [1, 0.05, 0, 0])])
+        self.mem.remember("p2", "mid", "lunch is pizza", conversation_id="ops", ordinal=2,
+                          created_at_ms=now - 100 * day, chunks=[chunk("lunch is pizza", [0, 0, 1, 0])])
+        self.mem.remember("p2", "new", "deploy on friday", conversation_id="ops", ordinal=3,
+                          created_at_ms=now - day, chunks=[chunk("deploy on friday", [1, 0.2, 0, 0])],
+                          supersedes=["old"])
+        cur = self.mem.recall("p2", vector=[1, 0, 0, 0], k=3)
+        self.assertNotIn("old", [h.event_id for h in cur])
+        inc = self.mem.recall("p2", vector=[1, 0, 0, 0], k=3, include_superseded=True)
+        self.assertEqual({h.event_id: h.superseded_by for h in inc}.get("old"), "new")
+        self.assertEqual(old.event_id, "old")
+        rec = self.mem.recall("p2", vector=[1, 0, 0, 0], k=3, include_superseded=True, recency_half_life_days=30)
+        self.assertEqual(rec[0].event_id, "new")   # recency outweighs the slightly closer old note
+        old_hit = next(h for h in rec if h.event_id == "old")
+        self.assertLess(old_hit.score, old_hit.relevance * 0.01)   # 300 days = 10 half-lives
+        ctx = self.mem.recall("p2", vector=[0, 0, 1, 0], k=1, context=1)
+        self.assertEqual(ctx[0].event_id, "mid")
+        self.assertEqual([(c.event_id, c.position) for c in ctx[0].context], [("new", 1)])
+        with self.assertRaises(NotFound):
+            self.mem.remember("p2", "x", "y", chunks=[chunk("y", [1, 1, 1, 1])], supersedes=["missing"])
+
     def test_conversation_filter(self) -> None:
         self.mem.remember("eve", "c1-e", "one", conversation_id="c1", chunks=[chunk("one", [1, 0, 0, 1])])
         self.mem.remember("eve", "c2-e", "two", conversation_id="c2", chunks=[chunk("two", [1, 0, 0, 1])])

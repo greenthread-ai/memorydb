@@ -1543,6 +1543,194 @@ mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **o
 
 void mem_free_results(mem_results *results) { free(results); }
 
+/* -------------------------------------------------- conversation window */
+
+typedef struct ctx_row {
+    char *event_id, *role, *sup;
+    uint8_t *text;
+    size_t text_len;
+    int64_t ordinal, created;
+    int32_t position;
+} ctx_row;
+
+static char *dup_col(sqlite3_stmt *q, int col) {
+    if (sqlite3_column_type(q, col) == SQLITE_NULL) {
+        return NULL;
+    }
+    const unsigned char *v = sqlite3_column_text(q, col);
+    size_t n = (size_t)sqlite3_column_bytes(q, col);
+    char *d = malloc(n + 1);
+    if (d != NULL) {
+        memcpy(d, v, n);
+        d[n] = '\0';
+    }
+    return d;
+}
+
+static const char k_window_sql[2][420] = {
+    "SELECT e.event_id, e.role, e.ordinal, e.created_at_ms, e.text, "
+    "(SELECT s.event_id FROM events s WHERE s.pk = e.superseded_by) FROM events e "
+    "WHERE e.namespace = ?1 AND e.conversation_id = ?2 AND (e.ordinal, e.pk) < (?3, ?4) "
+    "AND (?5 OR e.superseded_by IS NULL) ORDER BY e.ordinal DESC, e.pk DESC LIMIT ?6",
+    "SELECT e.event_id, e.role, e.ordinal, e.created_at_ms, e.text, "
+    "(SELECT s.event_id FROM events s WHERE s.pk = e.superseded_by) FROM events e "
+    "WHERE e.namespace = ?1 AND e.conversation_id = ?2 AND (e.ordinal, e.pk) > (?3, ?4) "
+    "AND (?5 OR e.superseded_by IS NULL) ORDER BY e.ordinal ASC, e.pk ASC LIMIT ?6",
+};
+
+mem_status mem_conversation_window(mem_db *db, const char *namespace_, const char *event_id,
+                                   uint32_t before, uint32_t after, bool include_superseded,
+                                   mem_context **out, mem_error *err) {
+    if (out != NULL) {
+        *out = NULL;
+    }
+    if (db == NULL || out == NULL || !mem_id_valid(namespace_, MEM_MAX_ID_BYTES) ||
+        !mem_id_valid(event_id, MEM_MAX_ID_BYTES)) {
+        return mem_fail(err, MEM_ERR_INVALID, "db, namespace, event_id and out are required");
+    }
+    if (before > MEM_MAX_CONTEXT || after > MEM_MAX_CONTEXT) {
+        return mem_fail(err, MEM_ERR_INVALID, "context window is limited to %u events each side",
+                        MEM_MAX_CONTEXT);
+    }
+    mem_reader *rd = NULL;
+    mem_status st = reader_acquire(db, &rd, err);
+    if (st != MEM_OK) {
+        return st;
+    }
+    ctx_row rows[2 * MEM_MAX_CONTEXT];
+    uint32_t nrows = 0;
+    sqlite3_stmt *q = NULL;
+    char *conv = NULL;
+    int64_t ordinal = 0, pk = 0;
+    if (sqlite3_exec(rd->sql, "BEGIN", NULL, NULL, NULL) != SQLITE_OK) {
+        reader_release(db, rd);
+        return mem_fail(err, MEM_ERR_IO, "window: %s", sqlite3_errmsg(rd->sql));
+    }
+    int rc = sqlite3_prepare_v2(rd->sql,
+                                "SELECT conversation_id, ordinal, pk FROM events "
+                                "WHERE namespace = ? AND event_id = ?",
+                                -1, &q, NULL);
+    if (rc == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, namespace_, -1, SQLITE_STATIC);
+        sqlite3_bind_text(q, 2, event_id, -1, SQLITE_STATIC);
+        rc = sqlite3_step(q);
+    }
+    if (rc == SQLITE_ROW) {
+        conv = dup_col(q, 0);
+        ordinal = sqlite3_column_int64(q, 1);
+        pk = sqlite3_column_int64(q, 2);
+    } else if (rc == SQLITE_DONE) {
+        st = mem_fail(err, MEM_ERR_NOT_FOUND, "event not found");
+    } else {
+        st = mem_fail(err, MEM_ERR_IO, "window: %s", sqlite3_errmsg(rd->sql));
+    }
+    sqlite3_finalize(q);
+    q = NULL;
+    for (int dir = 0; st == MEM_OK && dir < 2; dir++) {
+        uint32_t lim = dir == 0 ? before : after;
+        if (lim == 0) {
+            continue;
+        }
+        rc = sqlite3_prepare_v2(rd->sql, k_window_sql[dir], -1, &q, NULL);
+        if (rc == SQLITE_OK) {
+            sqlite3_bind_text(q, 1, namespace_, -1, SQLITE_STATIC);
+            sqlite3_bind_text(q, 2, conv, -1, SQLITE_STATIC);
+            sqlite3_bind_int64(q, 3, ordinal);
+            sqlite3_bind_int64(q, 4, pk);
+            sqlite3_bind_int(q, 5, include_superseded ? 1 : 0);
+            sqlite3_bind_int64(q, 6, lim);
+        }
+        uint32_t start = nrows, k = 0;
+        while (rc == SQLITE_OK || rc == SQLITE_ROW) {
+            if ((rc = sqlite3_step(q)) != SQLITE_ROW) {
+                break;
+            }
+            ctx_row *r = &rows[nrows++];
+            k++;
+            *r = (ctx_row){.event_id = dup_col(q, 0), .role = dup_col(q, 1),
+                           .ordinal = sqlite3_column_int64(q, 2),
+                           .created = sqlite3_column_int64(q, 3), .sup = dup_col(q, 5),
+                           .position = dir == 0 ? -(int32_t)k : (int32_t)k};
+            r->text_len = (size_t)sqlite3_column_bytes(q, 4);
+            r->text = malloc(r->text_len + 1);
+            if (r->text != NULL) {
+                if (r->text_len) memcpy(r->text, sqlite3_column_blob(q, 4), r->text_len);
+                r->text[r->text_len] = 0;
+            }
+            if (r->event_id == NULL || r->role == NULL || r->text == NULL) {
+                rc = SQLITE_NOMEM;
+                break;
+            }
+        }
+        if (rc != SQLITE_DONE) {
+            st = mem_fail(err, rc == SQLITE_NOMEM ? MEM_ERR_RESOURCE : MEM_ERR_IO, "window: %s",
+                          sqlite3_errstr(rc));
+        }
+        if (dir == 0) { /* preceding rows were fetched nearest-first: reverse */
+            for (uint32_t a = start, b = nrows; b > a + 1; a++, b--) {
+                ctx_row t = rows[a];
+                rows[a] = rows[b - 1];
+                rows[b - 1] = t;
+            }
+        }
+        sqlite3_finalize(q);
+        q = NULL;
+    }
+    sqlite3_exec(rd->sql, "COMMIT", NULL, NULL, NULL);
+    reader_release(db, rd);
+    free(conv);
+
+    if (st == MEM_OK) { /* pack into one caller-owned allocation */
+        size_t total = sizeof(mem_context) + nrows * sizeof(mem_context_event);
+        for (uint32_t i = 0; i < nrows; i++) {
+            total += strlen(rows[i].event_id) + strlen(rows[i].role) + rows[i].text_len + 3 +
+                     (rows[i].sup ? strlen(rows[i].sup) + 1 : 0);
+        }
+        mem_context *c = calloc(1, total);
+        if (c == NULL) {
+            st = mem_fail(err, MEM_ERR_RESOURCE, "out of memory for context");
+        } else {
+            c->count = nrows;
+            c->events = (mem_context_event *)(c + 1);
+            char *cur = (char *)(c->events + nrows);
+            for (uint32_t i = 0; i < nrows; i++) {
+                mem_context_event *e = &c->events[i];
+                size_t l = strlen(rows[i].event_id) + 1;
+                memcpy(cur, rows[i].event_id, l);
+                e->event_id = cur;
+                cur += l;
+                l = strlen(rows[i].role) + 1;
+                memcpy(cur, rows[i].role, l);
+                e->role = cur;
+                cur += l;
+                memcpy(cur, rows[i].text, rows[i].text_len + 1);
+                e->text = (const uint8_t *)cur;
+                e->text_len = rows[i].text_len;
+                cur += rows[i].text_len + 1;
+                if (rows[i].sup) {
+                    l = strlen(rows[i].sup) + 1;
+                    memcpy(cur, rows[i].sup, l);
+                    e->superseded_by = cur;
+                    cur += l;
+                }
+                e->ordinal = rows[i].ordinal;
+                e->created_at_ms = rows[i].created;
+                e->position = rows[i].position;
+            }
+            *out = c;
+        }
+    }
+    for (uint32_t i = 0; i < nrows; i++) {
+        free(rows[i].event_id);
+        free(rows[i].role);
+        free(rows[i].sup);
+        free(rows[i].text);
+    }
+    return st;
+}
+
+void mem_free_context(mem_context *ctx) { free(ctx); }
+
 /* ---------------------------------------------------------------- delete */
 
 static mem_status delete_locked(mem_db *db, const char *ns, const char *event_id,

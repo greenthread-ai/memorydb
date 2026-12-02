@@ -62,7 +62,7 @@
 extern "C" {
 #endif
 
-#define MEM_ABI_VERSION 6u /* 6: supersede (mem_event_input, search filter, hit field) */
+#define MEM_ABI_VERSION 7u /* 7: mem_conversation_window */
 
 #define MEM_MAX_TOP_K 100u
 #define MEM_MAX_DIM 4096u
@@ -293,6 +293,33 @@ mem_status mem_append(mem_db *db, const mem_event_input *events, uint32_t count,
 mem_status mem_search(mem_db *db, const mem_search_request *req, mem_results **out,
                       mem_error *err);
 void mem_free_results(mem_results *results);
+
+/* Conversation context around one event: up to `before` events preceding and
+ * `after` events following it in the same namespace and conversation, in
+ * conversation order (ordinal, then insertion order), excluding the event
+ * itself. Superseded events are skipped unless include_superseded. */
+#define MEM_MAX_CONTEXT 10u
+
+typedef struct mem_context_event {
+    const char *event_id;
+    const char *role;
+    int64_t ordinal;
+    int64_t created_at_ms;
+    int32_t position;         /* -before..-1 preceding, 1..after following */
+    const uint8_t *text;      /* exact original bytes */
+    size_t text_len;
+    const char *superseded_by; /* NULL unless superseded */
+} mem_context_event;
+
+typedef struct mem_context {
+    uint32_t count;
+    mem_context_event *events; /* ordered: preceding (oldest first), then following */
+} mem_context;
+
+mem_status mem_conversation_window(mem_db *db, const char *namespace_, const char *event_id,
+                                   uint32_t before, uint32_t after, bool include_superseded,
+                                   mem_context **out, mem_error *err);
+void mem_free_context(mem_context *ctx);
 
 /* Deletes an event and its chunks/vectors. Logical deletion only: data may
  * persist in backups, WAL frames or SSD blocks. */

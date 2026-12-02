@@ -27,6 +27,8 @@ import (
 const (
 	MaxTopK           = int(C.MEM_MAX_TOP_K)
 	MaxQueryTextBytes = int(C.MEM_MAX_QUERY_TEXT_BYTES)
+	MaxSupersedes     = int(C.MEM_MAX_SUPERSEDES)
+	MaxContext        = int(C.MEM_MAX_CONTEXT)
 	MaxDim            = int(C.MEM_MAX_DIM)
 	MaxChunkTokens    = int(C.MEM_MAX_CHUNK_TOKENS)
 	MaxChunksPerEvent = int(C.MEM_MAX_CHUNKS_PER_EVENT)
@@ -303,6 +305,9 @@ type Event struct {
 	Tokenizer      string
 	ProfileID      string
 	Chunks         []Chunk
+	// Supersedes lists event IDs in the same namespace that this event
+	// replaces: they stay stored but are hidden from search by default.
+	Supersedes []string
 }
 
 // AppendResult reports the stable IDs of an appended (or replayed) event.
@@ -359,6 +364,20 @@ func (d *DB) Append(events []Event) ([]AppendResult, error) {
 		}
 		ce.tokenizer = a.str(e.Tokenizer)
 		ce.profile_id = a.str(e.ProfileID)
+		if len(e.Supersedes) > MaxSupersedes {
+			return nil, &Error{Status: StatusInvalid, Message: fmt.Sprintf("event %d: at most %d supersedes", i, MaxSupersedes)}
+		}
+		if n := len(e.Supersedes); n > 0 {
+			arr := unsafe.Slice((**C.char)(a.alloc(n*int(unsafe.Sizeof((*C.char)(nil))))), n)
+			for k, id := range e.Supersedes {
+				if err := checkStrings("supersedes", id); err != nil {
+					return nil, err
+				}
+				arr[k] = a.str(id)
+			}
+			ce.supersedes = &arr[0]
+			ce.supersedes_count = C.uint32_t(n)
+		}
 		if len(e.Chunks) > MaxChunksPerEvent {
 			return nil, &Error{Status: StatusInvalid, Message: fmt.Sprintf("event %d: too many chunks", i)}
 		}
@@ -473,6 +492,8 @@ type SearchRequest struct {
 	Query          []float32
 	Text           string // lexical/hybrid query text
 	TopK           int
+	// IncludeSuperseded also returns events that newer events superseded.
+	IncludeSuperseded bool
 }
 
 // Hit is one result with its raw source span.
@@ -493,6 +514,7 @@ type Hit struct {
 	LexicalRank    uint32  // 1-based rank in the lexical candidates (0 = absent)
 	DenseScore     float32 // valid when DenseRank > 0
 	LexicalScore   float32 // -bm25, valid when LexicalRank > 0
+	SupersededBy   string  // event ID that superseded this one ("" = current)
 }
 
 // Timings are native durations for one search.
@@ -537,6 +559,7 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 	req.top_k = C.uint32_t(r.TopK)
 	req.mode = C.mem_search_mode(r.Mode)
 	req.query_text = a.optStr(r.Text)
+	req.include_superseded = C.bool(r.IncludeSuperseded)
 	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
 
 	d.mu.RLock()
@@ -588,7 +611,63 @@ func (d *DB) Search(r SearchRequest) (*Results, error) {
 				LexicalRank:    uint32(h.lexical_rank),
 				DenseScore:     float32(h.dense_score),
 				LexicalScore:   float32(h.lexical_score),
+				SupersededBy:   goStrOrEmpty(h.superseded_by),
 			}
+		}
+	}
+	return out, nil
+}
+
+func goStrOrEmpty(p *C.char) string {
+	if p == nil {
+		return ""
+	}
+	return C.GoString(p)
+}
+
+// ContextEvent is one neighbouring event of a conversation.
+type ContextEvent struct {
+	EventID      string
+	Role         string
+	Ordinal      int64
+	CreatedAtMs  int64
+	Position     int32 // -before..-1 preceding, 1..after following
+	Text         []byte
+	SupersededBy string
+}
+
+// ConversationWindow returns up to before/after neighbouring events of
+// eventID in its conversation, in conversation order.
+func (d *DB) ConversationWindow(namespace, eventID string, before, after int, includeSuperseded bool) ([]ContextEvent, error) {
+	if before < 0 || after < 0 || before > MaxContext || after > MaxContext {
+		return nil, &Error{Status: StatusInvalid, Message: fmt.Sprintf("context window is limited to %d events each side", MaxContext)}
+	}
+	if err := checkStrings("namespace", namespace, "event_id", eventID); err != nil {
+		return nil, err
+	}
+	var a cArena
+	defer a.free()
+	ns, id := a.str(namespace), a.str(eventID)
+	cerr := (*C.mem_error)(a.alloc(int(unsafe.Sizeof(C.mem_error{}))))
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.p == nil {
+		return nil, ErrClosed
+	}
+	var ctx *C.mem_context
+	if err := nativeErr(C.mem_conversation_window(d.p, ns, id, C.uint32_t(before), C.uint32_t(after),
+		C.bool(includeSuperseded), &ctx, cerr), cerr); err != nil {
+		return nil, err
+	}
+	defer C.mem_free_context(ctx)
+	out := make([]ContextEvent, int(ctx.count))
+	if ctx.count > 0 {
+		evs := unsafe.Slice(ctx.events, int(ctx.count))
+		for i := range evs {
+			e := &evs[i]
+			out[i] = ContextEvent{EventID: C.GoString(e.event_id), Role: C.GoString(e.role), Ordinal: int64(e.ordinal),
+				CreatedAtMs: int64(e.created_at_ms), Position: int32(e.position),
+				Text: C.GoBytes(unsafe.Pointer(e.text), C.int(e.text_len)), SupersededBy: goStrOrEmpty(e.superseded_by)}
 		}
 	}
 	return out, nil

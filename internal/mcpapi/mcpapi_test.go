@@ -326,3 +326,63 @@ func TestRecallModes(t *testing.T) {
 		t.Fatalf("hybrid without embedder: %q", text(res3))
 	}
 }
+
+func TestRememberSupersedesRecallContext(t *testing.T) {
+	srv := setup(t, true)
+	a := connect(t, srv, "alice", false)
+	b := connect(t, srv, "bob", false)
+	rem := func(cs *mcp.ClientSession, note string, extra map[string]any) RememberOut {
+		args := map[string]any{"text": note, "scope": "team", "conversation": "standup"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		out, res := call[RememberOut](t, cs, "remember", args)
+		if res.IsError {
+			t.Fatalf("remember: %s", text(res))
+		}
+		return out
+	}
+	r1 := rem(a, "standup moved to nine thirty", nil)
+	rem(a, "lunch order is pizza", nil)
+	r3 := rem(b, "standup moved to ten fifteen", map[string]any{"supersedes": []string{r1.EventID}})
+	rec, res := call[RecallOut](t, b, "recall", map[string]any{"query": "when is standup", "k": 5})
+	for _, p := range rec.Passages {
+		if p.EventID == r1.EventID {
+			t.Fatalf("superseded note returned by default: %q", text(res))
+		}
+	}
+	inc, res := call[RecallOut](t, b, "recall", map[string]any{"query": "when is standup", "k": 5, "include_superseded": true})
+	found := false
+	for _, p := range inc.Passages {
+		if p.EventID == r1.EventID && p.SupersededBy == r3.EventID {
+			found = true
+		}
+	}
+	if !found || !strings.Contains(text(res), "superseded by "+r3.EventID) {
+		t.Fatalf("include_superseded: %+v %q", inc, text(res))
+	}
+	// Context: the pizza note sits between the two standup notes.
+	ctx, res := call[RecallOut](t, a, "recall", map[string]any{"query": "lunch order pizza", "k": 1, "context": 1, "mode": "lexical"})
+	if len(ctx.Passages) != 1 || len(ctx.Passages[0].Context) != 1 || ctx.Passages[0].Context[0].EventID != r3.EventID ||
+		ctx.Passages[0].Context[0].Author != "bob" || !strings.Contains(text(res), "[context +1] author=bob") {
+		t.Fatalf("context: %+v %q", ctx.Passages, text(res))
+	}
+	ctx2, _ := call[RecallOut](t, a, "recall", map[string]any{"query": "lunch order pizza", "k": 1, "context": 1, "mode": "lexical", "include_superseded": true})
+	if len(ctx2.Passages[0].Context) != 2 || ctx2.Passages[0].Context[0].EventID != r1.EventID {
+		t.Fatalf("context incl superseded: %+v", ctx2.Passages[0].Context)
+	}
+	// Recency accepted; bad values rejected.
+	if _, res := call[RecallOut](t, a, "recall", map[string]any{"query": "standup", "recency_half_life_days": 7}); res.IsError {
+		t.Fatalf("recency: %q", text(res))
+	}
+	for _, bad := range []map[string]any{{"query": "x", "context": 11}, {"query": "x", "recency_half_life_days": -1}} {
+		if _, res := call[RecallOut](t, a, "recall", bad); !res.IsError {
+			t.Errorf("want error for %v", bad)
+		}
+	}
+	// Supersedes must exist in the same scope.
+	if _, res := call[RememberOut](t, a, "remember", map[string]any{"text": "x", "supersedes": []string{r1.EventID}}); !res.IsError ||
+		!strings.Contains(text(res), "NOT_FOUND") {
+		t.Fatalf("cross-scope supersede: %q", text(res))
+	}
+}
