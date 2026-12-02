@@ -118,16 +118,16 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
     - **H3 (`fixtures/real`, same 5 variants):** every variant has Recall@10 = 1.0 and MRR ≥ dense MRR − 0.02.
 
 ### Phase 5 — Authentication, project scope, read-only agents
-- [ ] Optional token file `MEMORY_AUTH_FILE` (TOML or JSON). Each entry: token SHA-256 (tokens never stored in plain text), agent name, team, projects[], read-only flag.
+- [x] Optional token file `MEMORY_AUTH_FILE` (TOML or JSON). Each entry: token SHA-256 (tokens never stored in plain text), agent name, team, projects[], read-only flag.
   - When configured, every HTTP/gRPC/MCP request needs `Authorization: Bearer <token>`.
   - Identity comes from the token, and a conflicting `X-Memory-Agent` is rejected.
   - Comparisons are constant time.
   - `memoryctl token add|list|revoke` manages the file and prints a new token once.
-- [ ] Scopes: `private` (`agent/<name>`), `team` (`team/<team>` from the token, or `MEMORY_MCP_TEAM` when auth is off), and **`project`** (`project/<p>`, only projects listed for the agent).
+- [x] Scopes: `private` (`agent/<name>`), `team` (`team/<team>` from the token, or `MEMORY_MCP_TEAM` when auth is off), and **`project`** (`project/<p>`, only projects listed for the agent).
   - Read-only agents cannot remember or forget (permission error).
   - The raw HTTP/gRPC API enforces the same namespace authorisation when auth is on.
 - [x] Non-loopback listen addresses are allowed **only** with auth plus TLS configured (`MEMORY_TLS_CERT`/`KEY`); otherwise they are still rejected.
-- [ ] Tests:
+- [x] Tests:
   - token validation;
   - cross-agent/team/project isolation over HTTP, gRPC and MCP;
   - read-only enforcement;
@@ -160,7 +160,7 @@ make demo-mcp
 - [x] Phase 2 — Supersede, recency ranking, conversation context window
 - [x] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
 - [x] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
-- [ ] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
+- [x] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
 - [ ] Phase 6 — Quotas, TTL sweeper, duplicate detection
 - [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
 
@@ -227,4 +227,6 @@ make demo-mcp
   - Checkpoint 1886355: `internal/auth` (JSON token file, SHA-256 only, constant-time compare, reload on change, `mdb_` tokens), service `authorize` (401/403; read-only cannot write; namespaces `agent/<a>`, `team/<t>`, listed `project/<p>` only; backup admin-only), HTTP bearer middleware on `/v1` and `/mcp` (health exempt), gRPC `AuthInterceptor`, MCP identity from the token with `X-Memory-Agent`/path conflicts rejected, scopes private|team|project|all.
   - c8ea4a0: config `MEMORY_AUTH_FILE`, `MEMORY_TLS_CERT`/`KEY` (pair required; non-loopback only with auth+TLS, tested); memoryd opens the store, serves HTTPS and gRPC TLS, logs auth/tls; `memoryctl token add|list|revoke` (`-file` or `$MEMORY_AUTH_FILE`, prints token once, list shows a 12-hex id, revoke by `-id` prefix or `-agent`); `cmd/memoryd/auth_test.go` checks HTTPS+gRPC isolation (agent/team/project), read-only, 401s, admin-only backup, health exempt.
   - Decision: global `Stats` stays open to any authenticated caller (aggregate counters only; MCP `stats` uses it for backend/profile).
-- **Next step (finish Phase 5):** MCP tests with auth on (`internal/mcpapi`): identity from token, conflicting `X-Memory-Agent` header and path rejected (403), team from token, project scope listed-only, read-only remember/forget denied, scope `all` covers private+team+projects, no-token 401; plus a check that auth-off behaviour is unchanged. Then tick the Phase 5 items and the Progress line.
+  - 0917dd7: `internal/mcpapi/auth_test.go` — token identity, conflicting header/path 403, no/unknown token 401, team from token (configured MCP team ignored), listed-project only, scope `all` = private+team+listed projects, read-only remember/forget denied, cross-team forget cannot reach another team; auth-off unchanged.
+  - Decision: with auth off the team namespace stays `MEMORY_MCP_TEAM` verbatim (default `team`, as in V0.2) so existing team notes remain reachable; with auth on it is `team/<team>` from the token. JSON only (no TOML) for the token file.
+- **Next step: Phase 6 (memory hygiene).** Start with exact-duplicate detection (smallest, self-contained): same text + author in a namespace returns the existing `event_id` with `duplicate: true` (C lookup by text hash or service-level check — decide and test), then quotas (429 / RESOURCE_EXHAUSTED; token-entry `max_bytes_per_day`/`max_events`, else global defaults), then TTL with an injectable clock and a background sweeper using the normal delete path.
