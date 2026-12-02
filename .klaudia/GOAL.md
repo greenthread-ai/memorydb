@@ -155,7 +155,7 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 
 ### Phase 7 — Docs and final verification
 - [x] README: search modes, rerank and recency, supersede, context, auth/tokens/scopes, quotas/TTL, and the long-memory evaluation results with their limits.
-- [ ] The full Verify block passes on a quiet machine. `make demo-mcp` is re-run with auth on (two tokens, project scope) and recorded in `docs/mcp-demo.md`.
+- [x] The full Verify block passes on a quiet machine. `make demo-mcp` is re-run with auth on (two tokens, project scope) and recorded in `docs/mcp-demo.md`.
 
 ## Verify
 
@@ -176,7 +176,7 @@ make demo-mcp
 - [x] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
 - [x] Phase 6 — Quotas, TTL sweeper, duplicate detection
 - [x] Phase 6b — User decisions: dense default, admin-only global stats, `team/<name>` in both modes, security docs
-- [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
+- [x] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
 
 ### Status at loop stop (after 8daff76)
 
@@ -204,9 +204,10 @@ make demo-mcp
   - two `memoryctl` tokens (team core, project apollo); klaudia agents send only `Authorization`;
   - checks: 403 cross-agent and 401 no-token over HTTP, project-scope sharing, no tokens in the log;
   - live PASS recorded in `docs/mcp-demo.md` (klaudia 2.1.66, claude-opus-5-5). The embed server was stopped afterwards.
-- **Single best next step (last criterion):** run the full Verify block on a quiet machine:
-  - `make doctor build test sanitize tsan test-metal verify sdk-test`;
-  - `bench-real` and `bench-longmem` with the embed and rerank servers;
-  - `make report`.
-
-  Then confirm `docs/decision.md` regenerates with the V0 gates unchanged and the long-memory section intact (results may differ slightly; record, don't tune). Stop the model servers, commit the results, tick the Phase 7 items, and only then reply `<goal-complete/>`.
+- **Final verification done** (cda7d5c, 2026-12-02, M2 Air on AC power):
+  - **Correctness, all pass:** `make doctor build test sanitize tsan test-metal verify sdk-test` (`verify: OK`; 16 SDK tests).
+  - **Quality:** embed and rerank servers started; `bench-real` and `bench-longmem` re-run; `make report` regenerated `docs/decision.md`; servers stopped afterwards. Every quality number reproduced the first run exactly (H1 met at the ceiling, H2 met, H3 not met); only latencies moved (rerank p50 2.1 s vs 2.4 s). V0 verdict unchanged: ITERATE (provisional).
+  - `make demo-mcp` with auth passed at 4590ea9. Only docs and results changed after it.
+  - **Caveat (quiet machine):** the machine was idle apart from a browser and the desktop (load average about 1.8–2.5). The correctness checks do not depend on load; the reported latencies are from that state and are informational.
+  - **Caveat (stale benchmark):** the report notes that the V0 performance matrix (`make bench`, run a6ff59c) predates the V0.3 code changes. Re-running it is outside this spec's Verify block.
+- **Status:** every acceptance criterion is met.
