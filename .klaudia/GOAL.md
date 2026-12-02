@@ -63,13 +63,13 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
 - [x] Exposed in HTTP, gRPC, SDK and MCP (`remember.supersedes`, `recall.recency_half_life`, `recall.context`). Tests for each, including supersede across a restart and namespace isolation of the context window.
 
 ### Phase 3 — Optional reranker
-- [ ] `scripts/rerank-server.sh` runs llama-server in reranking mode on loopback, with a pinned rerank GGUF (revision plus SHA-256), mirroring `embed-server.sh`.
-- [ ] Go provider (`MEMORY_RERANK_PROVIDER=llamacpp`, URL, model, revision verified against the served file like embeddings):
+- [x] `scripts/rerank-server.sh` runs llama-server in reranking mode on loopback, with a pinned rerank GGUF (revision plus SHA-256), mirroring `embed-server.sh`.
+- [x] Go provider (`MEMORY_RERANK_PROVIDER=llamacpp`, URL, model, revision verified against the served file like embeddings):
   - reranks the top `rerank_candidates` (default 30) of a text query;
   - `rerank` per request (default on when a reranker is configured);
   - timings reported separately;
   - provider failure gives a clear error, never silently skipped.
-- [ ] Exposed in HTTP, gRPC, SDK and MCP. Tests use a fake reranker plus a live test against the real one when running.
+- [x] Exposed in HTTP, gRPC, SDK and MCP. Tests use a fake reranker plus a live test against the real one when running.
 
 ### Phase 4 — Public long-memory evaluation
 - [ ] `bench/longmem` (`make bench-longmem`): a pinned public long-term-conversational-memory benchmark (LongMemEval, or an equivalent with per-question evidence labels).
@@ -130,7 +130,7 @@ make demo-mcp
 
 - [x] Phase 1 — Hybrid lexical (FTS5/BM25) + dense search with RRF; modes; migration; tests
 - [x] Phase 2 — Supersede, recency ranking, conversation context window
-- [ ] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
+- [x] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
 - [ ] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
 - [ ] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
 - [ ] Phase 6 — Quotas, TTL sweeper, duplicate detection
@@ -175,10 +175,19 @@ make demo-mcp
   - Context per hit; `supersedes` / `include_superseded` everywhere.
   - Tests at C, binding, service (injectable clock), gRPC, MCP and SDK level; the full suite passes.
   - Caveat: recency multiplies the relevance, so a negative relevance (possible for dense cosine) moves toward 0 with age. Documented in the proto comment; only matters for anti-correlated hits.
-- **Next step: Phase 3 (optional reranker).**
-  1. Check llama-server rerank support on this build (`--rerank` / `--pooling rank`, the `/v1/rerank` or `/rerank` endpoint and its request/response shape).
-  2. Pick and pin a small rerank GGUF (e.g. bge-reranker-v2-m3 Q8, ~600 MB, or a smaller jina/bge base): HF revision plus SHA-256.
-  3. `scripts/rerank-server.sh` (port 8093 is taken by lfm's upstream when it runs, so use 8095), mirroring `embed-server.sh`.
-  4. `internal/rerank` provider with revision verification.
-  5. Service: rerank the top `rerank_candidates` (default 30) of text queries, before recency; `Hit.rerank_score`; timings.
-  6. Expose it in proto/SDK/MCP; tests with a fake reranker plus a live test.
+- **Phase 3 done (f3c1c63):**
+  - `scripts/rerank-server.sh` on :8095 serves bge-reranker-v2-m3 Q8_0 (pinned, SHA-256 verified, Apache-2.0).
+  - `internal/rerank` llamacpp provider.
+  - The service reranks the top `rerank_candidates` (default 30, at least k). Relevance is sigmoid(logit) before recency; `rerank_score` keeps the logit.
+  - No native slot is held during the provider call. Exposed in proto, HTTP, gRPC, MCP and SDK.
+  - Live check with both real servers: the correct order, in 50 ms.
+  - Both model servers are stopped after the run.
+- **Next step: Phase 4 (public long-memory evaluation).**
+  1. Pick the dataset: LongMemEval (`xiaowu0162/longmemeval` on HF; check licence and revision; the "S" variant has ~115k-token histories per question, ~500 questions, with evidence session/turn labels `has_answer`) or LoCoMo (licence: CC BY-NC?).
+  2. Pin the revision and SHA-256, download into `bench/data/longmem/` (git-ignored); don't commit unless the licence allows.
+  3. Build `bench/longmem` (Go): per question, ingest the history sessions as raw events (one per turn, verbatim) into a namespace per question via the service.
+  4. Run the 5 fixed variants in one run with identical data: dense, lexical, hybrid, hybrid+rerank, hybrid+rerank+recency(30 d).
+  5. Score Recall@1/5/10, NDCG@10 and MRR against the evidence turns or sessions, overall and per question type.
+  6. Also run the variants on `fixtures/real`.
+  7. Write `bench/results/<run-id>-longmem/` and add a `bench/report` section.
+  8. Watch time and memory: ~500 questions × ~50 sessions of embeddings is heavy. A fixed seeded subset may be needed; if so, fix it in the spec before running, not after seeing results.
