@@ -177,7 +177,7 @@ Project-level `.mcp.json` servers need the harness's approval. klaudia asks on t
 
 **Trust model.** Out of the box there is no authentication: the agent name selects namespaces but isn't verified, so any process that can reach the port can claim any name. That is fine on one machine. To verify identities, give each agent a token instead of a name; see [Securing MemoryDB](#securing-memorydb).
 
-**Try it end to end.** `make demo-mcp` runs two headless klaudia agents. `alice` stores a team fact and a private fact. `bob`, a separate process, recalls the team fact but never sees the private one. A recorded run is in [`docs/mcp-demo.md`](docs/mcp-demo.md).
+**Try it end to end.** `make demo-mcp` runs two headless klaudia agents with their own tokens (auth on). `alice` stores a team fact, a project fact and a private fact. `bob`, a separate process, recalls the team and project facts but never sees the private one, and his token is refused on alice's namespace. A recorded run is in [`docs/mcp-demo.md`](docs/mcp-demo.md).
 
 **Without MCP.** The same memory is available over the HTTP and gRPC APIs and through the [Python SDK](#python-sdk-and-shared-memory-across-agents).
 
