@@ -135,10 +135,10 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - auth-off unchanged.
 
 ### Phase 6 — Memory hygiene
-- [ ] Per-agent quotas (when auth is on: from the token entry; else global defaults): maximum remembered bytes per day and maximum live events. Exceeding them gives 429 / `RESOURCE_EXHAUSTED` with a clear message.
-- [ ] Time-to-live: `ttl` on remember (or a per-scope default). Expired events are deleted by a background sweeper through the normal delete path (tombstones, transactional) and never returned after expiry.
-- [ ] Exact-duplicate detection within a namespace: same text and author → returns the existing `event_id` (`duplicate: true`) instead of storing again.
-- [ ] Tests for quotas, TTL expiry (with an injectable clock) and duplicates. `make verify` passes.
+- [x] Per-agent quotas (when auth is on: from the token entry; else global defaults): maximum remembered bytes per day and maximum live events. Exceeding them gives 429 / `RESOURCE_EXHAUSTED` with a clear message.
+- [x] Time-to-live: `ttl` on remember (or a per-scope default). Expired events are deleted by a background sweeper through the normal delete path (tombstones, transactional) and never returned after expiry.
+- [x] Exact-duplicate detection within a namespace: same text and author → returns the existing `event_id` (`duplicate: true`) instead of storing again.
+- [x] Tests for quotas, TTL expiry (with an injectable clock) and duplicates. `make verify` passes.
 
 ### Phase 6b — User decisions (2026-12-02), implement after Phase 6
 - [ ] **Default search mode is dense** for text queries in HTTP, gRPC, MCP `recall` and the SDK. `mode=hybrid|lexical` stays available. H3 stays recorded as not met; any later hybrid tuning (dense-weighted RRF, stop words) needs a fresh run of both suites before it can become the default again.
@@ -174,7 +174,7 @@ make demo-mcp
 - [x] Phase 3 — Optional llama.cpp reranker provider + rerank-server script
 - [x] Phase 4 — Public long-memory evaluation (pinned dataset), fixed variants in one run, decision section
 - [x] Phase 5 — Bearer-token auth, project scope, read-only agents, TLS gate for non-loopback
-- [ ] Phase 6 — Quotas, TTL sweeper, duplicate detection
+- [x] Phase 6 — Quotas, TTL sweeper, duplicate detection
 - [ ] Phase 6b — User decisions: dense default, admin-only global stats, `team/<name>` in both modes, security docs
 - [ ] Phase 7 — README, quiet-machine Verify, `demo-mcp` with auth recorded
 
@@ -187,14 +187,14 @@ make demo-mcp
     - c8ea4a0: config/TLS gate, memoryd auth+TLS wiring, `memoryctl token add|list|revoke`, HTTPS+gRPC isolation test.
     - 0917dd7: MCP auth tests.
   - Phase 6, engine half: 9ed0227 (ABI 8, schema 4, `tests/c/test_hygiene.c`). `make test`, `sanitize` and `tsan` all passed at that commit.
-- **Phase 6 is unticked on purpose.** Quotas, TTL and dedupe exist only in the C engine. Nothing is reachable through the Go binding, service, HTTP, gRPC, MCP or SDK yet, and there are no service-level tests with an injectable clock and no sweeper.
+- **Phase 6 done** (a56a0bc, `make verify` OK): see Phase 6 progress in Notes.
 - **Remaining:**
   - Phase 6 service wiring and tests (see "Next step" at the end of Notes), then `make verify`.
   - Phase 7: README; the full Verify block on a quiet machine; `make demo-mcp` with auth on (two tokens, project scope) recorded in `docs/mcp-demo.md`.
 - **Blockers:** none technical.
 - **User decisions (2026-12-02):** all three accepted; see Phase 6b. Security stays off by default with documentation on enabling it.
   - Insecure-by-default decided and implemented (see the amended Phase 5 item). The README trust-model bullets and env table were updated; the full "Securing MemoryDB" section is still Phase 6b.
-- **Single best next step:** in `bindings/go/memory`, add `AppendOptions`/`AppendEx`, `Event.ExpiresAtMs`, `AppendResult.Duplicate`/`DuplicateOf`, `DeleteExpired` and `WriterUsage`, with binding tests. Then do the service wiring (clock, quotas → 429, sweep-before-search, sweeper goroutine), proto/HTTP/MCP (`ttl`, `duplicate`), and the SDK.
+- **Single best next step:** Phase 6b, starting with the dense default for text queries (service default + MCP recall + SDK docs; update tests that assume hybrid), then admin-only global stats, `team/<name>` in both modes, and the README "Securing MemoryDB" section (can fold into Phase 7 README work).
 
 ### Notes
 
@@ -266,4 +266,5 @@ make demo-mcp
 - **Phase 6 progress:**
   - 9ed0227 engine (ABI 8, schema 4): `mem_event_input.expires_at_ms`; `mem_append_ex(opts)` with `writer`, `now_ms`, `max_events`, `max_bytes_per_day`, `dedupe`; `mem_append_result.duplicate`/`duplicate_of`; `mem_delete_expired(now, max, &deleted, &next_expiry)` (normal delete path); `mem_writer_usage`. Dedupe = same namespace + role (MCP author) + exact text, live (not superseded/expired), via index `(namespace, role, length(text))`; events with supersedes never dedupe; replay by id wins. Quotas are checked inside the append transaction (batch all-or-nothing, concurrent writers cannot overshoot, MEM_ERR_RESOURCE); bytes/day per UTC day in `writer_usage` (deletes do not refund), max events = writer's stored events. `tests/c/test_hygiene.c` (also under sanitize and tsan).
   - Design for expiry visibility: the service keeps the earliest expiry (from `mem_delete_expired`'s `next_expiry_ms` and appends) and sweeps synchronously before any search/context when `now >= next`, plus a periodic background sweeper — so expired events are never returned through the service.
-- **Next step (Phase 6 service wiring):** Go binding (`AppendOptions`, `DeleteExpired`, `WriterUsage`, `ExpiresAt`); service `Options.Clock` (injectable), quota defaults `MEMORY_QUOTA_MAX_EVENTS`/`MEMORY_QUOTA_BYTES_PER_DAY` overridden by the token entry, writer = token agent (auth on) or MCP agent (auth off; raw API without auth = no writer/quota), RESOURCE → HTTP 429 / gRPC RESOURCE_EXHAUSTED; proto `Event.ttl_seconds`/`expires_at_ms`, `AppendResult.duplicate`/`duplicate_of`; MCP `remember` `ttl_days` + dedupe + `duplicate: true`; sweeper goroutine (`MEMORY_TTL_SWEEP_INTERVAL`); Go tests with a fake clock.
+  - a56a0bc service wiring: binding `AppendWith(AppendOptions)`, `Event.ExpiresAtMs`, `AppendResult.Duplicate/DuplicateOf`, `DeleteExpired`, `WriterUsage`. Service: writer = token agent (auth on) or `service.WithWriter` (MCP with auth off); raw API with auth off has no writer and no quota. Quotas come from `MEMORY_QUOTA_MAX_EVENTS` and `MEMORY_QUOTA_BYTES_PER_DAY`, overridden by a token entry's non-zero `max_events`/`max_bytes_per_day`; exceeding one gives KindResource → HTTP 429 / gRPC RESOURCE_EXHAUSTED. Proto adds `Event.ttl_seconds` (bounded at 100 years), `AppendRequest.dedupe` and `AppendResult.duplicate`/`duplicate_of`. Expiry: `Options.Now` clock; the next expiry is tracked under a mutex; `Search` sweeps first whenever it is due, so expired events are never returned (tested at the exact millisecond); `RunSweeper` runs every `MEMORY_TTL_SWEEP_INTERVAL` (default 1m). MCP `remember` always dedupes and returns `duplicate: true` with the existing id; it takes `ttl_days`. SDK: `token=`, `ttl_seconds`, `dedupe`, `RememberResult.duplicate`, `Unauthenticated`/`PermissionDenied`, and quota 429s are not retried. Tests are in binding `TestHygiene`, `internal/service/hygiene_test.go` (fake clock, sweeper, quotas incl. token override), `httpapi/hygiene_test.go` (429 JSON), mcpapi `TestRememberDedupeTTLQuota` and SDK `test_dedupe_and_ttl` + `AuthServerTest`.
+  - Known trade-off: dedupe runs after embedding, so a duplicate still costs one embed call.
