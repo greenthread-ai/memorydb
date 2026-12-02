@@ -88,6 +88,34 @@ Make MemoryDB good enough to be the shared memory of real agents, not just a fas
   - hybrid ≥ dense on Recall@5 (LongMemEval);
   - hybrid + rerank > hybrid on Recall@1 (LongMemEval);
   - no variant regresses `fixtures/real` Recall@10 below 1.0 or MRR by more than 0.02 vs dense.
+- **Fixed evaluation design** (recorded 2026-12-02, before any result was seen):
+  - **Dataset:** LongMemEval, cleaned release: `xiaowu0162/longmemeval-cleaned` at revision `98d7416c24c778c2fee6e6f3006e7a073259d48f`, file `longmemeval_s_cleaned.json`, SHA-256 `d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442`, MIT licence. Downloaded on demand into `bench/data/longmem/`, not committed (277 MB).
+  - **Subset:** the full S set is ~47M tokens of unique text (hours of local embedding at the measured ~7k tokens/s). Use a stratified, seeded subset of **10 questions per question type × 6 types = 60 questions**, seed `20261202`.
+    - Excluded: abstention questions (`_abs`) and questions without `answer_session_ids`.
+    - Selection is the first 10 per type after a deterministic shuffle (SHA-256 of seed + question_id).
+    - The selected IDs are written into the results.
+  - **Ingestion:** each haystack turn becomes one raw event, verbatim, in namespace `q/<question_id>`.
+    - conversation = session id; ordinal = turn index; role as given.
+    - created_at = session date (UTC) + turn index in seconds.
+    - Chunked by the model tokenizer (≤ 256 tokens) and embedded with nomic-embed-text-v1.5 (the pinned GGUF). An embedding cache keyed by text hash is allowed; it changes cost, not results.
+  - **Variants,** in one run on the same database, k = 10, default 30 rerank candidates:
+    1. dense
+    2. lexical
+    3. hybrid
+    4. hybrid + rerank (bge-reranker-v2-m3)
+    5. hybrid + rerank + recency (half-life 30 days, "now" = the question date)
+  - **Metrics:**
+    - **Primary, session level.** Hits are mapped to distinct sessions in rank order; relevant = a session in `answer_session_ids`.
+      - Recall@1/5/10 = at least one relevant session in the top k (recall_any).
+      - NDCG@10 with binary relevance, ideal = min(#relevant, 10).
+      - MRR within the top 10.
+      - Supplementary: recall_all@5/10.
+    - **Secondary, turn level:** the same metrics over distinct events, relevant = a turn with `has_answer`, for questions that have such turns.
+    - Everything is reported overall and per question type.
+  - **Hypotheses** (evaluated mechanically on the primary metrics):
+    - **H1:** hybrid Recall@5 ≥ dense Recall@5.
+    - **H2:** hybrid+rerank Recall@1 > hybrid Recall@1.
+    - **H3 (`fixtures/real`, same 5 variants):** every variant has Recall@10 = 1.0 and MRR ≥ dense MRR − 0.02.
 
 ### Phase 5 — Authentication, project scope, read-only agents
 - [ ] Optional token file `MEMORY_AUTH_FILE` (TOML or JSON). Each entry: token SHA-256 (tokens never stored in plain text), agent name, team, projects[], read-only flag.
