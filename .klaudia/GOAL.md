@@ -4,22 +4,7 @@ Status: in progress | Target: Apple Silicon M2 Air, 16 GB | Predecessors: V0 (`d
 
 ## Objective
 
-Make MemoryDB good enough to be the shared memory of real agents, rather than a fast vector store.
-
-**Retrieval quality**
-- **Hybrid search:** exact lexical matching (SQLite FTS5, BM25) fused with exact dense search, so IDs, codes and names are found reliably.
-- **Optional reranking:** a cross-encoder served locally by llama.cpp reorders the top candidates.
-- **Time awareness:** a recency signal, plus explicit *supersede*, so a newer fact replaces an older one.
-- **Context:** recall can return the neighbouring turns of a hit's conversation.
-
-Every quality change is measured on a public long-memory benchmark as well as the existing fixture, with fixed metrics and same-run baselines, and never tuned to the result.
-
-**Safe sharing**
-- **Authentication:** per-agent bearer tokens that bind each agent's identity.
-- **Scoping:** project namespaces alongside private and team, plus read-only agents.
-- **Memory hygiene:** per-agent write quotas and time-to-live expiry.
-
-All of it is exposed consistently through the HTTP API, gRPC, MCP and the Python SDK.
+Make MemoryDB good enough to be the shared memory of real agents, not just a fast vector store. Retrieval quality gains hybrid search (SQLite FTS5/BM25 fused with exact dense search, so IDs, codes and names are found reliably), an optional local cross-encoder reranker served by llama.cpp, time awareness (a recency signal and explicit *supersede*, so newer facts replace older ones) and optional conversation context around each hit. Every quality change is measured on a pinned public long-memory benchmark as well as the existing fixture, with fixed metrics and same-run baselines, never tuned to the result. Safe sharing gains per-agent bearer tokens that bind identity, project scopes beside private and team, read-only agents, per-agent write quotas, time-to-live expiry and duplicate detection. All of it is exposed consistently through the HTTP API, gRPC, MCP and the Python SDK.
 
 ## Constraints
 
