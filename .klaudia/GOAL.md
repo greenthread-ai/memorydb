@@ -162,7 +162,7 @@ make demo-mcp
   - MCP `recall.mode` defaults to hybrid; SDK `recall(mode=, query_text=)`.
   - Tests at every layer; the full suite passes.
 - **Phase 1 complete.**
-- **Phase 2 supersede (engine) done (8d0262d):**
+- **Phase 2 supersede (engine) done (ff90512):**
   - Migration v3 `events.superseded_by` (ON DELETE SET NULL, so deleting the newer event un-supersedes).
   - `mem_event_input.supersedes[]` is set in the append transaction; replays verify; an unknown target returns NOT_FOUND and rolls back the batch.
   - A snapshot `sup` bitmap mirrors tombstones: set after commit, rebuilt from SQLite, kept through compaction, cleared on delete of the newer event.
